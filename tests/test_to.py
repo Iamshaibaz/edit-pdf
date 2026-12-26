@@ -270,7 +270,7 @@ hello
 
 
 class FakeModel(http.server.BaseHTTPRequestHandler):
-    loaded, asked = True, []
+    loaded, asked, end, running = True, [], b"data: [DONE]\n\n", None
 
     def log_message(self, *_):
         pass
@@ -281,6 +281,10 @@ class FakeModel(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        if self.running is not None and self.path == "/api/v0/models":   # the way Ollama does it
+            return self.send_error(404)
+        if self.path == "/api/ps":
+            return self.reply(json.dumps({"models": [{"model": m} for m in self.running]}).encode())
         self.reply(json.dumps({"data": [{"id": "tiny", "type": "llm", "state": "loaded" if self.loaded else "not-loaded"}]}).encode())
 
     def do_POST(self):
@@ -294,7 +298,7 @@ class FakeModel(http.server.BaseHTTPRequestHandler):
         for piece in ("<think>hmm", "</think>", answer[:5], answer[5:]):
             self.wfile.write(b"" if piece != "<think>hmm" else b"HTTP/1.0 200 OK\r\n\r\n")
             self.wfile.write(f"data: {json.dumps({'choices': [{'delta': {'content': piece}}]})}\n\n".encode())
-        self.wfile.write(b"data: [DONE]\n\n")
+        self.wfile.write(self.end)
 
 
 class Server(http.server.ThreadingHTTPServer):
@@ -306,7 +310,7 @@ class Server(http.server.ThreadingHTTPServer):
 class Ai(ToolCase):
     def setUp(self):
         super().setUp()
-        FakeModel.loaded, FakeModel.asked = True, []
+        FakeModel.loaded, FakeModel.asked, FakeModel.end, FakeModel.running = True, [], b"data: [DONE]\n\n", None
         self.server = Server(("127.0.0.1", 0), FakeModel)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
@@ -322,6 +326,30 @@ class Ai(ToolCase):
         ai.answer(pages, [], "What is the invoice total?", self.url)
         self.assertIn("total is 42", FakeModel.asked[-1]["messages"][0]["content"])
 
+    def test_finds_the_page_in_any_language(self):
+        filler = "\u0915\u093f\u0930\u093e\u092f\u093e \u0939\u0930 the what of is rent \u79df\u91d1\u6bcf\u6708" * 100
+        for question, page in (("What is the deposit?", "The deposit comes to 42"), ("\u091c\u092e\u093e \u0930\u093e\u0936\u093f \u0915\u094d\u092f\u093e \u0939\u0948?", "\u091c\u092e\u093e \u0930\u093e\u0936\u093f 42"),
+                               ("\u62bc\u91d1\u662f\u591a\u5c11", "\u62bc\u91d142\u5143")):
+            self.assertIn("42", ai.relevant([filler] * 8 + [page + " filler" * 300, filler], question), question)
+
+    def test_long_summary_reaches_the_last_page(self):
+        def model(messages, *_, **__):   # keeps the start of every part and says a lot
+            said = messages[-1]["content"]
+            asked.append(said)
+            return " ".join(w for w in said.split() if w.startswith("fact")) + (" and" * 500 if "List the key" in said else "")
+        asked = []
+        with mock.patch.object(ai, "ask", model):
+            ai.summary([f"fact{n} " + "word " * 1200 for n in range(30)], self.url)
+        self.assertIn("fact29", asked[-1])
+        self.assertIn("fact0", asked[-1])
+
+    def test_half_an_answer_is_not_taken_for_a_whole_one(self):
+        too_long = b'data: {"choices": [{"delta": {}, "finish_reason": "length"}]}\n\ndata: [DONE]\n\n'
+        for FakeModel.end, why in ((b"", "connection to the AI model was lost"), (too_long, "length limit")):
+            self.assertRegex(ai.answer(["about fruit"], [], "What?", self.url), f"^It is about fruit.*\n\n.*{why}, so the answer stops here")
+            with self.assertRaisesRegex(ToolError, why):
+                self.run_tool("translate", self.report(pages=1), server=self.url)
+
     def test_never_goes_through_a_proxy(self):
         urllib.request.install_opener(None)   # or it would remember that there was none
         with mock.patch.dict(os.environ, http_proxy="http://127.0.0.1:9", no_proxy=""):
@@ -332,6 +360,11 @@ class Ai(ToolCase):
         with self.assertRaisesRegex(ToolError, "no model is loaded"):
             ai.summary(["text"], self.url)
         self.assertEqual(FakeModel.asked, [])
+        FakeModel.running = ["small"]
+        self.assertEqual(ai.loaded_model(self.url), "small")
+        FakeModel.running = []
+        with self.assertRaisesRegex(ToolError, "no model is loaded"):
+            ai.loaded_model(self.url)
         with self.assertRaisesRegex(ToolError, "Start LM Studio"):
             ai.loaded_model("http://127.0.0.1:9")
 
