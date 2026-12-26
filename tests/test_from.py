@@ -20,8 +20,8 @@ def grid(page, x, y, rows, wide=120, high=14):
             page.insert_text((x + c * wide + 5, y + (r + 1) * high - 3), cell)
 
 
-def script(page, x, y, text):
-    page.insert_htmlbox((x, y, x + 300, y + 30), f"<p>{text}</p>")
+def script(page, x, y, text, way="ltr"):
+    page.insert_htmlbox((x, y, x + 300, y + 30), f'<p dir="{way}">{text}</p>')
 
 
 class FromPdf(ToolCase):
@@ -129,6 +129,28 @@ class FromPdf(ToolCase):
         for want in ("कृपया सोमवार से पहले", "กรุณาชําระเงิน", "براہ کرم رقم ادا کریں", "תשלום עד 31 בינואר 2027"):
             self.assertIn(want, text.read_text())
         self.assertEqual([[c.value for c in r] for r in openpyxl.load_workbook(book).worksheets[0].rows], [["נא לשלם", 1], ["सोमवार से", 2]])
+
+    def test_numbers_and_foreign_words_between_other_scripts(self):
+        from core.flow import _reading_order, plain_text, table_rows
+        doc = pymupdf.open()
+        p = doc.new_page()
+        grid(p, 60, 200, [("", ""), ("", "")], wide=200, high=30)
+        for x, y, text in ((66, 203, "٢٤/١٢/٢٠٢٦"), (266, 203, "شاي"), (66, 233, "١٢٫٥٠"), (266, 233, "ورق")):
+            script(p, x, y, text)
+        self.assertEqual([table_rows(p)[0][1][0], table_rows(p)[0][0][0]], ["١٢٫٥٠", "٢٤/١٢/٢٠٢٦"])
+        for way, around, line in (("rtl", "שלום לכולם וברוכים הבאים", "קובץ report-2026.pdf נשלח"),
+                                  ("ltr", "An ordinary letter in English", "The word שלום means peace")):
+            p = doc.new_page()
+            script(p, 60, 50, around, way)
+            script(p, 60, 90, line, way)
+            self.assertIn(line, plain_text(p))
+        letters, x = [], 0   # one line as browsers write it, where the full stop stands to the left of the year
+        for word in (".", "2027", " ", "ינואר", " ", "31", " ", "Tea Ltd", " ", "עד", " ", ":", "תשלום"):
+            spots = range(x, x + 6 * len(word), 6)
+            letters += [{"c": c, "bbox": (at, 0, at + 6, 10)} for c, at in zip(word, spots if word < "\u0590" else spots[::-1])]
+            x += 6 * len(word)
+        spans = _reading_order([{"text": "".join(c["c"] for c in letters), "chars": letters, "size": 10}], True)
+        self.assertEqual("".join(s["text"] for s in spans), "תשלום: עד Tea Ltd 31 ינואר 2027.")
 
     def test_two_columns(self):
         doc = pymupdf.open()

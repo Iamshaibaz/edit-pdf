@@ -15,10 +15,11 @@ from .upright import upright
 
 BULLET = re.compile(r"^\s*([\u2022\u25cf\u25aa\u25e6\u2023\u2043\uf0b7\u00b7]|[-\u2013*](?=\s)|\(?\d{1,2}[.)](?=\s)|\(?[a-zA-Z][.)](?=\s))\s*")
 
-RIGHT = "\u0590-\u065f\u066a-\u06ef\u06fa-\u08ff\ufb1d-\ufdff\ufe70-\ufefc"   # Hebrew, Arabic, Urdu; their digits run from the left
+RIGHT = "\u0590-\u065f\u066d-\u06ef\u06fa-\u08ff\ufb1d-\ufdff\ufe70-\ufefc"   # Hebrew, Arabic, Urdu; their digits run from the left
 FROM_RIGHT = re.compile(f"[{RIGHT}]")
-# A space, a word from the right, a number or word from the left, or signs between them.
-PIECE = re.compile(rf"\s+|[{RIGHT}]+|[$\u20ac\u00a3]?[^\W{RIGHT}](?:[^\s{RIGHT}]*[^\W{RIGHT}])?%?|[^\s\w]+|.")
+PIECE = re.compile(rf"\s+|[{RIGHT}]+|[^\W{RIGHT}](?:[^\s{RIGHT}]*[^\W{RIGHT}])?|.")
+NUMBER = re.compile(r"[$\u20ac\u00a3]?\d+(?:[-.,:/\u066b\u066c]\d+)*[%\u066a\u20ac\u00a3\u20aa]?|.", re.S)
+MIXED = re.compile(f"[{RIGHT}\u0660-\u0669]")   # MuPDF gives numbers with these digits backwards
 UNSORTED = re.compile("[\u0300-\u036f\u0590-\u1cff\ufb1d-\ufdff\ufe70-\ufefc]")   # letters that don't simply follow one another
 
 
@@ -107,8 +108,14 @@ def read_blocks(page, more=0):
             for c in s["chars"]:   # half a letter can't be written to a file
                 c["c"] = "\ufffd" if "\ud800" <= c["c"] <= "\udfff" else c["c"]
             s["text"] = "".join(c["c"] for c in s["chars"])
-        if line["dir"][0] > 0.7 and any(FROM_RIGHT.search(s["text"]) for s in line["spans"]):
-            line["spans"] = _reading_order(line["spans"])
+    texts = [b for b in blocks if b["type"] == 0]
+    whole = _words(texts)
+    for b in texts:
+        back = _from_right(_words([b]), whole)
+        for line in b["lines"]:
+            line["back"] = back
+            if line["dir"][0] > 0.7 and any(MIXED.search(s["text"]) for s in line["spans"]):
+                line["spans"] = _reading_order(line["spans"], back)
     return blocks
 
 
@@ -116,57 +123,75 @@ def _words(blocks):
     return "".join(s["text"] for b in blocks for line in b["lines"] for s in line["spans"])
 
 
-def _from_right(text):
-    return 3 * len(FROM_RIGHT.findall(text)) > len(re.findall(r"[^\W\d_]", text))
+def _from_right(text, page=None):
+    """Whether a text runs from the right. A few words with a foreign name in them go by the rest of the page."""
+    if not FROM_RIGHT.search(text):
+        return False
+    return sum(len(FROM_RIGHT.findall(t)) / (len(re.findall(r"[^\W\d_]", t)) or 1) for t in (text, page or text)) > 0.7
 
 
-def _in_order(parts):
-    """Parts of a printed line, as (box, text, ...), in the order they are read, such as numbers between Hebrew words."""
-    parts = sorted(parts, key=lambda p: p[0][0])
-    back, groups, right = _from_right("".join(p[1] for p in parts)), [], None
-    for p in parts:
-        before, right = right, bool(FROM_RIGHT.match(p[1]))
-        if back and not right:   # only foreign words, and numbers that follow them, run from the left
-            right = not (re.search(r"[^\W\d_]", p[1]) or before is False and p[1][0].isdigit())
-        if right is not before:
-            groups.append((right, []))
-        groups[-1][1].append(p)
-    return [p for right, group in groups[::-1 if back else 1] for p in group[::-1 if right else 1]]
+def _reading_order(spans, back):
+    """The words of a line in the order they are read, a span each, such as numbers between Hebrew words.
 
-
-def _reading_order(spans):
-    """MuPDF knows how Hebrew and Arabic words are read, but leaves words and numbers on one line as they stand."""
-    parts, word = [], 0
+    MuPDF knows how a Hebrew or Arabic word is read, but leaves words and numbers on one line as they stand."""
+    parts, runs = [], []
     for s in spans:
         for m in PIECE.finditer(s["text"]):
-            if m[0].isspace():
-                word += 1
-                continue
-            letters = s["chars"][m.start():m.end()]
-            box = pymupdf.Rect(letters[0]["bbox"])
-            for c in letters:
-                box |= c["bbox"]
-            parts.append((box, m[0], word, s, letters))
+            letters = [] if m[0].isspace() else s["chars"][m.start():m.end()]
+            whole = re.search(r"[^\W\d_]", m[0])
+            parts += [(_around(c), whole, s, c) for c in ([letters] if whole else [[c] for c in letters])]
+    for part in sorted(parts, key=lambda p: p[0].x0):   # numbers are put together the way they stand
+        if not runs or _apart(runs[-1][-1][0], part[0], part[2]):
+            runs.append([])
+        runs[-1].append(part)
+    parts, ways = [], []
+    for run in runs:
+        for m in NUMBER.finditer("".join(" " if whole else letters[0]["c"] for _, whole, _, letters in run)):
+            letters = [c for part in run[m.start():m.end()] for c in part[3]]
+            text, before = "".join(c["c"] for c in letters), ways[-1] if ways else None
+            parts.append((_around(letters), text, run[m.start()][2], letters))
+            # In Hebrew only numbers that follow a foreign word go with it.
+            ways.append(True if FROM_RIGHT.match(text) else False if re.search(r"[^\W\d_]", text)
+                        else before is not False if back and re.search(r"\d", text) else None)
+    for n, way in enumerate(ways):   # signs go with the words on both sides of them
+        if way is None:
+            after = next((w for w in ways[n:] if w is not None), None)
+            ways[n] = after if n and after is ways[n - 1] else back
+    groups = [(right, [p for _, p in group]) for right, group in groupby(zip(ways, parts), lambda g: g[0])]
     out, last = [], None
-    for box, text, word, s, letters in _in_order(parts):
-        if last and (word != last[1] or max(box.x0 - last[0].x1, last[0].x0 - box.x1) > 0.2 * s["size"]):
-            letters = [{**letters[0], "c": " "}] + letters
-            text = " " + text
-        out.append({**s, "chars": letters, "text": text, "bbox": tuple(box)})
-        last = box, word
+    for right, group in groups[::-1 if back else 1]:
+        edges = group[0][0] | group[-1][0]
+        for n, (box, text, s, letters) in enumerate(group[::-1 if right else 1]):
+            if last and _apart(last, box if n else edges, s):
+                letters, text = [{**letters[0], "c": " "}] + letters, " " + text
+            out.append({**s, "chars": letters, "text": text, "bbox": tuple(box)})
+            last = box
+        last = edges
     return out
 
 
+def _around(letters):
+    box = pymupdf.Rect(letters[0]["bbox"])
+    for c in letters:
+        box |= c["bbox"]
+    return box
+
+
+def _apart(a, b, span):
+    return max(a.x0 - b.x1, b.x0 - a.x1) > 0.1 * span["size"]
+
+
 def _rows(pieces):
-    """Pieces of text, as (box, text), in printed rows from top to bottom, each row in the order it is read."""
+    """Pieces of text, as (box, text, from the right), in printed rows from top to bottom, each row in the order it is read."""
     rows = []
-    for box, text in sorted(pieces, key=lambda p: p[0].y1):
-        if rows and box.y1 - rows[-1][0][0].y1 < 0.35 * min(box.height, rows[-1][0][0].height):
-            rows[-1].append((box, text))
+    for piece in sorted(pieces, key=lambda p: p[0].y1):
+        box, above = piece[0], rows[-1][0][0] if rows else None
+        if rows and box.y1 - above.y1 < 0.35 * min(box.height, above.height):
+            rows[-1].append(piece)
         else:
-            rows.append([(box, text)])
+            rows.append([piece])
     for row in rows:
-        row.sort(key=lambda p: p[0].x0, reverse=_from_right("".join(t for _, t in row)))
+        row.sort(key=lambda p: p[0].x0, reverse=any(p[2] for p in row))
     return rows
 
 
@@ -199,7 +224,7 @@ def read_tables(page, blocks):
                 parts[last] = parts.get(last, "") + c
             for cell, text in parts.items():
                 if text.strip():
-                    texts.setdefault(cell, []).append((box, " ".join(text.split())))
+                    texts.setdefault(cell, []).append((box, " ".join(text.split()), line["back"]))
         rows = [["\n".join(" ".join(p[1] for p in row) for row in _rows(texts.get((r, n), []))) for n in range(t.col_count)]
                 for r in range(len(grid))]
         rows = [r for r in rows if any(r)]   # doubled lines look like extra, empty cells
@@ -441,16 +466,16 @@ def _printed(lines):
     for line in lines:
         text = "".join(s["text"] for s in line["spans"]).strip()
         if text:
-            (flat if line["dir"][0] > 0.7 else turned).append((pymupdf.Rect(line["bbox"]), text))
-    out, below, left = [], None, min((box.x0 for box, _ in flat), default=0)
-    letter = max(1, median(box.width / len(text) for box, text in flat)) if flat else 1
+            (flat if line["dir"][0] > 0.7 else turned).append((pymupdf.Rect(line["bbox"]), text, line["back"]))
+    out, below, left = [], None, min((p[0].x0 for p in flat), default=0)
+    letter = max(1, median(p[0].width / len(p[1]) for p in flat)) if flat else 1
     for row in _rows(flat):
-        top, line, last = min(box.y0 for box, _ in row), "", None
+        top, line, last = min(p[0].y0 for p in row), "", None
         if below is not None and top - below > 0.6 * row[0][0].height:
             out.append("")
-        below = max(box.y1 for box, _ in row)
-        back = _from_right("".join(text for _, text in row))
-        for box, text in row:
+        below = max(p[0].y1 for p in row)
+        back = any(p[2] for p in row)
+        for box, text, _ in row:
             if back:
                 gap = (last.x0 - box.x1) / letter if last else 0
             else:
@@ -458,16 +483,17 @@ def _printed(lines):
             line += " " * max(round(gap), 1 if last else 0) + text
             last = box
         out.append(line)
-    return "\n".join(out + [text for _, text in turned])
+    return "\n".join(out + [p[1] for p in turned])
 
 
 def table_rows(page):
     """The page as spreadsheet rows: real tables, else text lined up in columns."""
     upright(page)
-    tables = read_tables(page, read_blocks(page))
+    blocks = read_blocks(page)
+    tables = read_tables(page, blocks)
     if tables:
         return [t.rows for t in tables]
-    lines = {}
+    lines, whole, spans = {}, _words(blocks), [s for b in blocks for line in b["lines"] for s in line["spans"]]
     for x0, y0, x1, y1, word, *_ in sorted(page.get_text("words"), key=lambda w: (w[3], w[0])):
         key = next((k for k in lines if abs(k - y1) < 0.4 * (y1 - y0)), y1)
         lines.setdefault(key, []).append((x0, x1, word, y1 - y0))
@@ -476,10 +502,16 @@ def table_rows(page):
         row = []
         for x0, x1, word, h in sorted(lines[y]):
             if row and x0 - row[-1][1] < 0.6 * h:
-                row[-1] = (row[-1][0], x1, row[-1][2] + [((x0,), word)])
+                row[-1] = (row[-1][0], x1, row[-1][2] + " " + word)
             else:
-                row.append((x0, x1, [((x0,), word)]))
-        cells.append([(x0, x1, " ".join(p[1] for p in _in_order(words))) for x0, x1, words in row])
+                row.append((x0, x1, word))
+        for n, (x0, x1, text) in enumerate(row):
+            if MIXED.search(text):
+                inside = [s for s in spans if abs(s["bbox"][3] - y) < 0.4 * s["size"] and x0 <= (s["bbox"][0] + s["bbox"][2]) / 2 <= x1]
+                ordered = "".join(s["text"] for s in _reading_order(inside, _from_right(text, whole)))
+                if len("".join(ordered.split())) >= len("".join(text.split())):   # better in the wrong order than lost
+                    row[n] = x0, x1, ordered
+        cells.append(row)
     # Columns are the gaps no cell of a multi-cell row reaches into.
     spans = sorted((c[0], c[1]) for row in cells if len(row) > 1 for c in row)
     columns = []
