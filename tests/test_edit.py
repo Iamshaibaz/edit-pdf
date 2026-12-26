@@ -147,7 +147,7 @@ class EditPage(ToolCase):
         def paper():
             doc = pymupdf.open(self.report(pages=2))
             tags = [doc.get_new_xref() for _ in range(4)]
-            for tag, about in zip(tags, (f"/Pg {doc[0].xref} 0 R/Alt(Over the harbour)", f"/Pg {doc[1].xref} 0 R/Alt(Over the city)",
+            for tag, about in zip(tags, (f"/Pg {doc[0].xref} 0 R/P 999 0 R/Alt(Over the harbour)", f"/Pg {doc[1].xref} 0 R/Alt(Over the city)",
                                          "/ActualText(over a second line)", f"/Pg {doc[0].xref} 0 R/P {tags[2]} 0 R")):
                 doc.update_object(tag, f"<</Type/StructElem/S/P{about}>>")
             doc.xref_set_key(doc.pdf_catalog(), "StructTreeRoot", f"<</K {tags[0]} 0 R>>")

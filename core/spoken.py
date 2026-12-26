@@ -13,6 +13,7 @@ COPY = re.compile(rb"/(?:ActualText|Alt|E)\s*(" + STRING + rb")", re.S)
 INNER = rb"(?:" + STRING + rb"|[^<>()])*"
 PART = re.compile(rb"<<(?:" + STRING + rb"|<<" + INNER + rb">>|[^<>()])*>>\s*BDC(\s*EMC)?", re.S)   # the copy stands on the page itself
 NAMED = re.compile(rb"/([^\s/<>()\[\]{}%]+)\s+BDC\s*EMC")                           # it stands in a list, and nothing is shown any more
+UP = re.compile(r"/P (\d+) \d+ R")
 NOTED = re.compile(r"/(?:ActualText|Alt|E|T)\s*[(<]")
 
 
@@ -86,19 +87,20 @@ def forget_tags(doc, words, page=None):
     words = _bare(words)
     if not words or doc.xref_get_key(doc.pdf_catalog(), "StructTreeRoot")[0] == "null":
         return
-    here, near, notes = page and re.compile(rf"\b{page.xref} 0 R"), set(), {}
+    tags, near = {}, set()
     for x in range(1, doc.xref_length()):   # there can be many thousands, and reading each key is slow
         tag = doc.xref_object(x, compressed=True)
-        if NOTED.search(tag):
-            notes[x] = tag
-        if page and here.search(tag):
-            while x not in near and doc.xref_get_key(x, "S")[0] == "name":   # and the parts it belongs to
-                near.add(x)
-                kind, up = doc.xref_get_key(x, "P")
-                x = int(up.split()[0]) if kind == "xref" else x
-    for x, tag in notes.items():
-        if doc.xref_get_key(x, "S")[0] == "name" and (x in near or not page or "/Pg" not in tag):
+        if "/S/" in tag:
+            tags[x] = tag
+    here = page and re.compile(rf"\b{page.xref} 0 R")
+    for x in [x for x, tag in tags.items() if page and here.search(tag)]:
+        while x in tags and x not in near:   # and the parts it belongs to
+            near.add(x)
+            up = UP.search(tags[x])
+            x = int(up[1]) if up else 0
+    for x, tag in tags.items():
+        if NOTED.search(tag) and (x in near or not page or "/Pg" not in tag):
             for key in (*KEYS, "T"):
-                kind, said = doc.xref_get_key(x, key)
-                if kind == "string" and _holds(said, words):
+                kind, said = doc.xref_get_key(x, key) if f"/{key}" in tag else ("null", "")
+                if kind == "string" and _holds(said, words) and doc.xref_get_key(x, "S")[0] == "name":
                     doc.xref_set_key(x, key, "null")
