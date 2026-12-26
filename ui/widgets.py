@@ -327,8 +327,8 @@ def shortcut(widget, keys, slot, context=Qt.WidgetWithChildrenShortcut):
 
 def sure(widget, text):
     """Ask before something is lost."""
-    box = QMessageBox(QMessageBox.Question, widget.window().NAME, text, QMessageBox.Yes | QMessageBox.Cancel, widget.window())
-    box.setDefaultButton(QMessageBox.Cancel)
+    box = QMessageBox(QMessageBox.Question, widget.window().NAME, text, QMessageBox.Yes | QMessageBox.No, widget.window())
+    box.setDefaultButton(QMessageBox.No)
     return box.exec() == QMessageBox.Yes
 
 

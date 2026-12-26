@@ -21,6 +21,7 @@ def main():
     tool = BY_ID[request["tool"]]
     job = Job(request["files"], {**defaults(tool), **request["options"]}, request.get("folder"),
               request.get("passwords"), lambda done, text="": say(done=done, text=text))
+    job.made = lambda path: say(made=str(path))   # so that Cancel can remove it
     try:
         tool.run(job)
         say(results=[str(p) for p in job.results], notes=job.notes)

@@ -39,7 +39,7 @@ def write_file(path, data):
     path = Path(os.path.realpath(path))
     if path.exists() and not os.access(path, os.W_OK):   # a new file in its place would get around the protection
         raise PermissionError(errno.EACCES, "the file is write-protected", str(path))
-    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=".edit-pdf-")
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=f".edit-pdf-{os.getpid()}-")   # the number tells whose it is when Cancel leaves it behind
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)

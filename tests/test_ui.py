@@ -14,7 +14,7 @@ from PIL import Image
 from PySide6.QtCore import QMimeData, QPoint, QPointF, QProcess, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QDropEvent, QFileOpenEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QLabel, QMessageBox
 
 from core import edit
 from core.registry import TOOLS
@@ -497,7 +497,7 @@ class Ui(ToolCase):
         before = other.read_bytes()
         typed = [str(self.dir / "other"), str(self.dir / "other"), str(other), str(self.dir / "new")]
         with mock.patch.object(QFileDialog, "getSaveFileName", lambda *a: (typed.pop(0), "")):
-            self.answer(QMessageBox.Cancel)
+            self.answer(QMessageBox.No)
             self.assertFalse(self.e.save_as())
             self.e.extract()
             self.assertEqual((len(self.asked), other.read_bytes()), (2, before))
@@ -509,7 +509,7 @@ class Ui(ToolCase):
         self.open()
         self.e.rotate(90)
         self.report("report.pdf", 5)   # another program, writing into the same file
-        self.answer(QMessageBox.Cancel)
+        self.answer(QMessageBox.No)
         self.assertFalse(self.e.save())
         self.assertEqual(len(pymupdf.open(self.path)), 5)
         self.answer(QMessageBox.Yes)
@@ -676,6 +676,39 @@ class Ui(ToolCase):
         scratch = Path(t.temp.name)
         t.cancel()
         self.assertEqual((t.left.currentIndex(), t.process, scratch.exists()), (0, None, False))
+
+    def test_a_run_that_is_stopped_leaves_nothing(self):
+        path, t = self.report("big.pdf", 150), self.w.tools
+        before = set(self.dir.iterdir())
+        for stop in (t.cancel, t.leave):
+            self.w.open_tool("split", [path])
+            t.run()
+            wait(lambda: len(t.made) > 5)
+            (t.made[-1].parent / f".edit-pdf-{t.pid}-half").touch()   # as when it is stopped while writing
+            self.answer(QMessageBox.No)
+            for leave in (lambda: self.w.open_tool("merge"), t.leave, self.w.close):
+                leave()
+                self.assertEqual((t.tool.id, bool(t.process), self.w.isVisible()), ("split", True, True))
+            self.answer(QMessageBox.Yes)
+            stop()
+            self.assertEqual((set(self.dir.iterdir()), t.process), (before, None))
+            self.assertIn("Nothing was saved", self.w.toast.text.text())
+        self.assertIs(self.w.stack.currentWidget(), self.w.home)
+
+    def test_files_made_before_a_problem(self):
+        good, bad, t = self.report("good.pdf"), self.dir / "bad.pdf", self.w.tools
+        bad.write_bytes(b"nope")
+        lock = self.report("lock.pdf", encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="pw", owner_pw="pw")
+        self.w.open_tool("rotate", [good, lock])
+        with mock.patch.object(QInputDialog, "getText", lambda *a, **k: ("", False)):
+            t.run()
+            wait(lambda: t.process is None)
+        self.assertFalse((self.dir / "good - rotated.pdf").exists())
+        self.w.open_tool("rotate", [good, bad])
+        t.run()
+        wait(lambda: t.process is None)
+        self.assertTrue(t.failed)
+        self.assertIn("good - rotated.pdf", [w.text() for w in t.done.findChildren(QLabel)])
 
     def test_search_tools(self):
         h = self.w.home

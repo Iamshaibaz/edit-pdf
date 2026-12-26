@@ -22,6 +22,7 @@ class Job:
         self.progress = progress or (lambda done, text="": None)
         self.results, self.notes = [], []
         self._temp = None
+        self.made = lambda path: None   # told of every file and folder just before it is written
 
     def __getitem__(self, key):
         return self.options[key]
@@ -64,10 +65,12 @@ class Job:
 
     def out_folder(self, source, suffix):
         path = self.out(source, suffix, "")
+        self.made(path)
         path.mkdir(parents=True)
         return path
 
     def write(self, path, data):
+        self.made(path)
         write_file(path, data if isinstance(data, bytes) else data.encode())
         self.results.append(path)
         return path

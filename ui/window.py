@@ -193,6 +193,8 @@ class Window(QMainWindow):
                 self.show_editor(PdfFile.blank())
         elif spec.editor:
             self.choose_file(spec.editor)
+        elif not self.tools.may_stop():
+            self.show_page(self.tools)
         else:
             self.from_editor = self.stack.currentWidget() is self.editor
             self.tools.start(spec, files)
@@ -248,8 +250,7 @@ class Window(QMainWindow):
         self.toast.place()
 
     def closeEvent(self, e):
-        if self.leave_file():
-            self.tools.cancel()
+        if self.leave_file() and self.tools.may_stop():
             self.editor.assistant.halt()
             QSettings().setValue("window", self.saveGeometry())
             e.accept()
