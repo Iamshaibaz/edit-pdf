@@ -249,11 +249,13 @@ def _drawn(page, taken, lines):
     if len(paths) > 2000:   # such as a map; sorting it out would take minutes
         return []
     lines, found = [pymupdf.Rect(line["bbox"]) for line in lines], []
-    for box in sorted(page.cluster_drawings(drawings=paths), key=lambda r: -abs(r)):
+    groups = [box for box in page.cluster_drawings(drawings=paths)
+              if min(box.width, box.height) > 20 and abs(box) < 0.8 * abs(page.rect)]   # not the border of a certificate
+    for box in sorted(groups, key=lambda r: -abs(r)):
         parts, words = [d for d in paths if d["rect"] in box], [line for line in lines if line.intersects(box)]
         bars = [d for d in parts if min(d["fill"] or [1]) < 0.9 and min(d["rect"].width, d["rect"].height) > 3
                 and not any(d["rect"].intersects(line) for line in words)]
-        if min(box.width, box.height) > 20 and (len(bars) > 2 or any(map(_curved, parts))) \
+        if (len(bars) > 2 or any(map(_curved, parts))) \
                 and (not words or len(parts) > 2 and sum(abs(box & line) for line in words) < 0.15 * abs(box)) \
                 and not any(abs(box & t) > 0.5 * abs(box) or box.intersects(t) and table for t, table in taken) \
                 and not any(box in other.box for other in found):
