@@ -46,6 +46,12 @@ class EditPage(ToolCase):
             self.assertGreater(box.width, box.height)
             self.assertTrue(any(abs(i["bbox"][0] - 400) < 1 and abs(i["bbox"][1] - 100) < 1 for i in page.get_image_info()))
 
+    def test_tall_letters_are_whole(self):
+        page = pymupdf.open().new_page()
+        edit.add_text(page, (100, 200), "\u0e17\u0e35\u0e48", size=40)   # Thai, with two marks above each other
+        above = page.get_pixmap(clip=(100, 100, 200, 159))
+        self.assertLess(min(above.samples), 100)
+
     def test_shapes_move_and_go(self):
         page = self.page()
         for n, kind in enumerate(("rect", "ellipse", "line", "arrow")):

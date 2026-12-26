@@ -43,17 +43,18 @@ def text_at(page, point, text, size=12, rgb=(0, 0, 0), family="Sans", bold=False
         return
     # Joining scripts and rare symbols need real text shaping.
     lines = text.split("\n")
-    box = pymupdf.Rect(point.x, point.y - size, point.x + len(max(lines, key=len)) * size * 1.2 + size,
+    # An empty line on top: what stands above tall letters, as in Thai or Khmer, would be cut off at the edge.
+    box = pymupdf.Rect(point.x, point.y - 2 * size, point.x + len(max(lines, key=len)) * size * 1.2 + size,
                        point.y - size + len(lines) * size * 1.8 + size)
     style = (f"font-family:{'serif' if family == 'Serif' else 'monospace' if family == 'Mono' else 'sans-serif'};"
-             f"font-size:{size}px;line-height:1.2;margin:0;white-space:pre-wrap;"
+             f"font-size:{size}px;line-height:1.2;margin:0;padding-top:{size}px;white-space:pre-wrap;"
              f"color:rgb({','.join(str(round(v * 255)) for v in rgb)});"
              + ("font-weight:bold;" if bold else "") + ("font-style:italic;" if italic else ""))
     body = "<br>".join(html.escape(line) for line in lines)
     if angle:
         # Lay it out on a sheet of its own, then place that sheet turned around the pivot.
         w = block_width(text, size, family, bold) + size * 0.2
-        h = len(lines) * size * 1.8
+        h = len(lines) * size * 1.8 + 2 * size   # as much below as above keeps the text in the middle
         temp = pymupdf.open()
         sheet = temp.new_page(width=w, height=h)
         sheet.insert_htmlbox(sheet.rect + (0, 0, size, 0), f'<p style="{style}">{body}</p>', opacity=opacity)
