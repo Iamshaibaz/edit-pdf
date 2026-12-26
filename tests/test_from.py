@@ -12,6 +12,14 @@ from core.job import ToolError
 from .helpers import ToolCase, picture
 
 
+def grid(page, x, y, rows, wide=120, high=14):
+    """A table with lines around its cells."""
+    for r, row in enumerate(rows):
+        for c, cell in enumerate(row):
+            page.draw_rect((x + c * wide, y + r * high, x + (c + 1) * wide, y + (r + 1) * high))
+            page.insert_text((x + c * wide + 5, y + (r + 1) * high - 3), cell)
+
+
 class FromPdf(ToolCase):
     def one(self, tool, **options):
         results = self.run_tool(tool, self.report(), **options)
@@ -72,6 +80,15 @@ class FromPdf(ToolCase):
         sheet = openpyxl.load_workbook(self.run_tool("pdf-excel", path)[0]).worksheets[0]
         self.assertEqual([[c.value for c in r] for r in sheet.rows], [["Name", "Qty", "Rate"], ["Green tea leaf", 2, 50.5], ["Milk", 10, "=1+1"]])
         self.assertEqual(sheet["C3"].data_type, "s")
+
+    def test_decimal_commas_stay_as_written(self):
+        import openpyxl
+        for rows, want in (([("Tee", "12,50"), ("Tisch", "1.250"), ("Kisten", "1250")], ["12,50", "1.250", 1250]),
+                           ([("Tea", "12.50"), ("Desk", "12,50,000"), ("List", "10,11,12")], [12.5, 1250000, "10,11,12"])):
+            doc = pymupdf.open()
+            grid(doc.new_page(), 72, 100, rows)
+            sheet = openpyxl.load_workbook(next(self.convert(doc, "pdf-excel"))).worksheets[0]
+            self.assertEqual([row[1].value for row in sheet.rows], want)
 
     def test_photos_without_the_usual_start(self):
         import docx

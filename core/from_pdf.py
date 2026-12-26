@@ -227,10 +227,17 @@ def to_powerpoint(job):
         job.write(job.out(path, "", ".pptx"), out.getvalue())
 
 
-def _number(text):
-    """Numbers become numbers; codes such as 007 or phone numbers stay text."""
+COMMA = re.compile(r"\D{0,4}\d{1,3}(\.?\d{3})*,\d\d?[^\d,]{0,4}")   # 12,50 or 1.250,00
+POINT = re.compile(r"\D{0,4}\d{1,3}(,?\d{3})*\.\d\d?[^\d.]{0,4}")   # 12.50 or 1,250.00
+
+
+def _number(text, comma):
+    """Numbers become numbers; codes such as 007 or phone numbers stay text.
+
+    Where decimals have a comma, 1.250 and 1,250 can each mean two things, so only plain digits are safe."""
     t = text.strip().replace("\u2212", "-")
-    if re.fullmatch(r"-?(0|[1-9]\d{0,2}(,\d{2,3})*|[1-9]\d{0,14})(\.\d+)?", t):
+    kind = r"0|[1-9]\d{0,14}" if comma else r"(0|[1-9]\d{0,14}|[1-9]\d{0,2}(,\d{3})+|[1-9]\d?(,\d{2})+,\d{3})(\.\d+)?"
+    if re.fullmatch(f"-?({kind})", t):
         value = float(t.replace(",", ""))
         return int(value) if value.is_integer() and "." not in t else value
     return text
@@ -245,15 +252,19 @@ def to_excel(job):
         _need_text(job, path, doc)
         book = openpyxl.Workbook()
         book.remove(book.active)
+        pages = []
         for page in doc:
             job.progress(page.number / len(doc), f"Page {page.number + 1} of {len(doc)}")
-            tables = table_rows(page)
+            pages.append(table_rows(page))
+        cells = [text.strip() for tables in pages for rows in tables for row in rows for text in row]
+        comma = sum(bool(COMMA.fullmatch(t)) for t in cells) > sum(bool(POINT.fullmatch(t)) for t in cells)
+        for n, tables in enumerate(pages, 1):
             for k, rows in enumerate(tables):
-                sheet = book.create_sheet(f"Page {page.number + 1}" + (f" table {k + 1}" if len(tables) > 1 else ""))
+                sheet = book.create_sheet(f"Page {n}" + (f" table {k + 1}" if len(tables) > 1 else ""))
                 for r, row in enumerate(rows, 1):
                     for c, text in enumerate(row, 1):
                         cell = sheet.cell(r, c)
-                        value = _number(_safe(text))
+                        value = _number(_safe(text), comma)
                         cell.value = value
                         if isinstance(value, str):
                             cell.data_type = "s"   # text starting with = must not become a formula
