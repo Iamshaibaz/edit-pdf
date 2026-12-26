@@ -7,6 +7,7 @@ import pymupdf
 from core import draw
 from core import textedit as te
 from core.edit import whiteout
+from core.fonts import FAMILIES
 from core.upright import upright
 
 
@@ -151,6 +152,12 @@ class EditText(unittest.TestCase):
         self.assertTrue(res.substitutes)
         again, _ = edit(page.parent.tobytes(), "Wizard", "Jumper")
         self.assertEqual(again.get_text().strip(), "Senior QA Jumper role")
+
+    def test_similar_font_has_the_same_kind_of_letters(self):
+        for kind, names in (("Serif", "TimesNewRomanPSMT Georgia-Bold ABCDEF+Times-Roman BookAntiqua CenturySchL-Roma NotoSerif-Regular CMR10 STSong-Light"),
+                            ("Sans", "Helvetica-Bold HelveticaNeueLTStd-Roman ABCDEF+Avenir-Book CenturyGothic MicrosoftSansSerif Verdana CMSS10")):
+            for name in names.split():
+                self.assertEqual(te.generic_of(te.Style(name, 12, 0, 255, te.SERIF)), FAMILIES[kind], name)
 
     def test_joined_letters_do_not_overlap(self):
         def draw(p):

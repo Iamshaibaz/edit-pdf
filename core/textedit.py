@@ -222,8 +222,17 @@ def family_of(name):
     return re.sub("[^A-Za-z0-9 ]", "", family).strip()
 
 
+# MuPDF calls every font "serif" whose file doesn't clearly say otherwise, so the name has to agree.
+SERIF_NAMES = re.compile("times|tinos|(?<!sans)serif|georgia|garamond|palatino|cambria|constantia|bookman|bookantiqua|"
+                         "century(?!gothic)|baskerville|didot|bodoni|caslon|minion|charter|cochin|hoefler|goudy|"
+                         "merriweather|playfair|crimson|libertin|nimbusrom|termes|pagella|bonum|schola|lmroman|"
+                         "^cm[brt]|^sfrm|song|mingliu|mincho|batang", re.I)
+
+
 def generic_of(style):
-    return FAMILIES["Mono" if style.flags & MONO else "Serif" if style.flags & SERIF else "Sans"]
+    name = re.split("[,-]", style.font.split("+")[-1])[0].replace(" ", "")   # without "Book" or "Roman", which are weights
+    serif = style.flags & SERIF and SERIF_NAMES.search(name)
+    return FAMILIES["Mono" if style.flags & MONO else "Serif" if serif else "Sans"]
 
 
 def similar_font(style, letters):
