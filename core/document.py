@@ -63,9 +63,11 @@ def _number_notes(doc):
             notes = mu.pdf_dict_gets(mu.pdf_lookup_page_obj(pdf, n), "Annots")
         except mu.FzErrorBase:   # a damaged page
             continue
-        for k in range(mu.pdf_array_len(notes)):
+        for k in reversed(range(mu.pdf_array_len(notes))):
             note = mu.pdf_array_get(notes, k)
-            if mu.pdf_is_dict(note) and not mu.pdf_is_indirect(note):
+            if not mu.pdf_is_dict(note):   # listed, but not in the file: such a page could not be duplicated
+                mu.pdf_array_delete(notes, k)
+            elif not mu.pdf_is_indirect(note):
                 mu.pdf_array_put(notes, k, mu.pdf_add_object(pdf, note))
 
 

@@ -59,6 +59,17 @@ class Document(unittest.TestCase):
         self.assertEqual(page.get_text().strip(), "new words")
         self.assertEqual(page.parent.xref_stream(page.get_contents()[0]).strip(), b"")   # not what stands next in the file
 
+    def test_missing_note(self):
+        doc = pymupdf.open()
+        page = doc.new_page()
+        edit.add_note(page, (72, 72), "here")
+        doc.xref_set_key(page.xref, "Annots", f"[null 999 0 R {next(page.annots()).xref} 0 R]")
+        doc.save(self.path)
+        doc = PdfFile.open(self.path).doc
+        edit.copy_page(doc, 0, 1)
+        edit.delete_pages(doc, [0])
+        self.assertEqual([a.info["content"] for a in doc[0].annots()], ["here"])
+
     def test_dirty_follows_undo(self):
         f = PdfFile.open(self.path, "user")
         self.assertFalse(f.dirty)
