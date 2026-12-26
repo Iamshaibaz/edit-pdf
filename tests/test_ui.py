@@ -436,6 +436,14 @@ class Ui(ToolCase):
         self.settle()
         self.assertEqual((self.c.current, self.e.grid.pages()), (3, [3]))
 
+    def test_added_pages_keep_layers_hidden(self):
+        self.open(1)
+        other = pymupdf.open()
+        other.new_page().insert_text((72, 100), "Internal", oc=other.add_ocg("Remarks", on=False))
+        other.save(self.dir / "layers.pdf")
+        self.e.insert_from(str(self.dir / "layers.pdf"))
+        self.assertTrue(self.doc()[1].get_pixmap().is_unicolor)
+
     def test_drop_between_pages(self):
         self.open(4)
         self.e.organize(True)

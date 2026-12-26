@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pymupdf
 
-from . import draw, edit, spoken
+from . import draw, edit, layers, spoken
 from .job import ToolError, color, is_pdf, page_list
 from .system import ROOT, program
 from .upright import set_crop, upright
@@ -34,18 +34,24 @@ def merge(job):
         else:
             doc = pymupdf.open(convert(job, path))
         start = len(out)
-        inner = doc.get_toc()
+        layers.mark(doc)
         out.insert_pdf(doc)
-        if job.get("bookmarks", True):
+        named = job.get("bookmarks", True)
+        if named:
             toc.append([1, path.stem, start + 1])
-            toc += [[lv + 1, title, page + start] for lv, title, page, *_ in inner if page > 0]
-        else:
-            toc += [[lv, title, page + start] for lv, title, page, *_ in inner if page > 0]
-    try:
-        out.set_toc(toc)
-    except ValueError:   # bookmarks with skipped levels
-        out.set_toc([[1, t, p] for lv, t, p in toc if lv == 1])
+        toc += [[lv + named, title, page + start] for lv, title, page in _bookmarks(doc)]
+    layers.keep(out)
+    out.set_toc(toc)
     job.save(out, job.out(job.files[0].with_name("Merged.pdf")))
+
+
+def _bookmarks(doc):
+    """The bookmarks as [level, title, page]. A heading that only groups others leads to the first of them."""
+    toc = [item[:3] for item in doc.get_toc()]
+    for item, below in reversed(list(zip(toc, toc[1:]))):
+        if item[2] < 1 and below[0] > item[0]:
+            item[2] = below[2]
+    return [item for item in toc if item[2] > 0]
 
 
 def _pick(job, path, pages, target):
@@ -67,7 +73,7 @@ def split(job):
                 raise ToolError("Write the pages for each file, for example 1-3, 4-10.")
             groups = [(part.strip(), page_list(part, total)) for part in text.split(",") if part.strip()]
         else:
-            starts = sorted({max(0, t[2] - 1): t[1] for t in reversed(doc.get_toc()) if t[0] == 1}.items())
+            starts = sorted({max(0, t[2] - 1): t[1] for t in reversed(_bookmarks(doc)) if t[0] == 1}.items())
             if not starts:
                 raise ToolError(f"{path.name} has no bookmarks to split at.")
             if starts[0][0] > 0:
@@ -115,8 +121,9 @@ def resize(job):
     for path, doc in job.each_pdf():
         if doc.locked:
             job.note("The resized PDF has no password; use Protect PDF to add one.")
-        doc.bake()
-        out = pymupdf.open()
+        _bake(doc)
+        layers.mark(doc)
+        out, spots = pymupdf.open(), []
         for page in doc:
             w, h = SIZES[job["size"]]
             if job["direction"] == "landscape" or job["direction"] == "auto" and page.rect.width > page.rect.height:
@@ -124,7 +131,18 @@ def resize(job):
             new = out.new_page(width=w, height=h)
             m = float(job["margin"])
             upright(page)
-            new.show_pdf_page(new.rect + (m, m, -m, -m), doc, page.number)
+            spot, r = new.rect + (m, m, -m, -m), page.rect
+            new.show_pdf_page(spot, doc, page.number)
+            zoom = min(spot.width / r.width, spot.height / r.height)   # it fits the page in the middle like this
+            spots.append(pymupdf.Matrix(zoom, 0, 0, zoom, (w - r.width * zoom) / 2, (h - r.height * zoom) / 2))
+        for page, new, spot in zip(doc, out, spots):   # links are not part of what is shown
+            for link in page.get_links():
+                link["from"] *= spot
+                if link.get("page", -1) >= 0:
+                    link |= {"kind": pymupdf.LINK_GOTO, "to": pymupdf.Point(link.get("to") or (0, 0)) * spots[link["page"]]}
+                if link["kind"] in (pymupdf.LINK_GOTO, pymupdf.LINK_URI):
+                    new.insert_link(link)
+        layers.keep(out)
         out.set_toc(doc.get_toc())
         out.set_metadata(doc.metadata)
         job.save(out, job.out(path, f" - {job['size']}"))
@@ -265,9 +283,22 @@ def grayscale(job):
         job.save(doc, job.out(path, " - grayscale"))
 
 
+def _bake(doc):
+    """Make notes and form answers part of the page. Those that neither screen nor paper shows are not brought to light."""
+    state = layers.shown(doc)
+    for page in doc:
+        for x, *_ in page.annot_xrefs():
+            flags, layer = doc.xref_get_key(x, "F")[1], edit.refs(doc, x, "OC")
+            if layer and layer[0] not in state:   # a group of layers
+                layer = edit.refs(doc, layer[0], "OCGs")
+            if flags.isdigit() and int(flags) & 36 == 32 or layer and not any(state.get(n, True) for n in layer):
+                doc.xref_set_key(x, "F", "2")   # hidden, which bake() leaves out
+    doc.bake()
+
+
 def flatten(job):
     for path, doc in job.each_pdf():
-        doc.bake()
+        _bake(doc)
         job.save(doc, job.out(path, " - flattened"))
 
 
@@ -534,6 +565,8 @@ def compare(job):
     if len(job.files) != 2:
         raise ToolError("Choose exactly two PDFs: the old one first, then the new one.")
     old, new = (job.open(f) for f in job.files)
+    for doc in (old, new):
+        layers.mark(doc)
     out, changes = pymupdf.open(), 0
     a, b = ([(w[4], n, pymupdf.Rect(w[:4])) for n, page in enumerate(d)
              for w in upright(page).get_text("words", sort=True)] for d in (old, new))
@@ -568,6 +601,7 @@ def compare(job):
                 sheet.draw_rect(box + (x, 30, x, 30), color=None, fill=tint, fill_opacity=0.35)
     if pictures:
         job.note(f"{pictures} pages are pictures without text and could not be compared. Run OCR PDF on them first.")
+    layers.keep(out)
     job.save(out, job.out(job.files[1], " - compared"))
     job.note(f"{changes} differences found: removed words are red on the left, added words green on the right."
              if changes else "The text of both files is the same.")

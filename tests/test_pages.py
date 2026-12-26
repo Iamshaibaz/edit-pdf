@@ -80,6 +80,33 @@ class Organize(ToolCase):
                 self.assertIn("banana", page.get_text(), tool)
                 self.assertEqual(len(page.get_images()), 1, tool)
 
+    def test_copied_pages_keep_layers_links_and_headings(self):
+        doc = pymupdf.open()
+        page = doc.new_page()
+        shown, hidden = doc.add_ocg("Prices"), doc.add_ocg("Remarks", on=False)
+        page.insert_text((72, 100), "Visible", fontsize=30, oc=shown)
+        page.insert_text((72, 200), "Internal", fontsize=30, oc=hidden)
+        page.add_highlight_annot((72, 250, 200, 280)).set_oc(hidden)
+        doc.new_page().insert_text((72, 100), "Chapter")
+        page = doc[0]
+        page.insert_link({"kind": pymupdf.LINK_GOTO, "from": page.search_for("Visible")[0], "page": 1, "to": pymupdf.Point(72, 90)})
+        page.insert_link({"kind": pymupdf.LINK_URI, "from": page.search_for("Visible")[0], "uri": "https://example.com/"})
+        doc.set_toc([[1, "Part", -1], [2, "Chapter", 2]])
+        path = self.dir / "layers.pdf"
+        doc.save(path)
+        inked = lambda page, box: min(page.get_pixmap(clip=box).samples) < 200
+        for tool, files, n, box in (("merge", (self.report(pages=1), path), 1, (60, 60, 300, 90)), ("resize", (path,), 0, (60, 60, 300, 90)),
+                                    ("compare", (path, path), 0, (70, 90, 310, 120)), ("flatten", (path,), 0, (60, 60, 300, 90))):
+            doc = self.pdf(tool, *files, **({"size": "A4"} if tool == "resize" else {}))
+            self.assertTrue(inked(doc[n], box), tool)
+            self.assertFalse(inked(doc[n], pymupdf.Rect(box) + (0, 90, 0, 190)), tool)
+            if tool == "merge":
+                self.assertEqual(doc.get_toc()[-3:], [[1, "layers", 2], [2, "Part", 3], [3, "Chapter", 3]])
+            if tool == "resize":
+                self.assertEqual([k.get("uri") or k["page"] for k in doc[0].get_links()], [1, "https://example.com/"])
+                for link in doc[0].get_links():
+                    self.assertIn("Visible", doc[0].get_textbox(link["from"] + (-1, -1, 1, 1)))
+
 
 class Optimize(ToolCase):
     def test_compress(self):

@@ -92,7 +92,7 @@ def whiteout(page, rect):
     page.draw_quad(pymupdf.Rect(rect).quad, color=None, fill=(1, 1, 1))   # draw_rect() ignores the page's unit
 
 
-def _refs(doc, xref, key):
+def refs(doc, xref, key):
     """The numbers of the objects a key names, such as a field's /Kids."""
     kind, value = doc.xref_get_key(xref, key)
     if kind == "xref" and key in ("Kids", "Annots"):
@@ -105,13 +105,13 @@ def drop_fields(page, gone):
     doc, fields = page.parent, [w for w in page.widgets() if gone(w)]
     empty = set()
     for w in fields:
-        up = _refs(doc, w.xref, "Parent")
+        up = refs(doc, w.xref, "Parent")
         page.delete_widget(w)
-        while up and empty.issuperset(_refs(doc, up[0], "Kids")):   # the answer may belong to a parent, which stays
+        while up and empty.issuperset(refs(doc, up[0], "Kids")):   # the answer may belong to a parent, which stays
             for key in ("V", "DV", "RV"):
                 doc.xref_set_key(up[0], key, "null")
             empty.add(up[0])
-            up = _refs(doc, up[0], "Parent")
+            up = refs(doc, up[0], "Parent")
     kind, form = doc.xref_get_key(doc.pdf_catalog(), "AcroForm")
     if fields and kind != "null":   # some forms hold a second copy of every answer
         doc.xref_set_key(*(int(form.split()[0]), "XFA") if kind == "xref" else (doc.pdf_catalog(), "AcroForm/XFA"), "null")
@@ -243,12 +243,12 @@ def fill(page, xref, value, label=None):
     shown = value if label is None else label
     field.field_value = " " if shown == "" else shown   # PyMuPDF would leave the old answer when there is no new one
     field.update()
-    parent = _refs(doc, xref, "Parent") if doc.xref_get_key(xref, "T")[0] == "null" else []
+    parent = refs(doc, xref, "Parent") if doc.xref_get_key(xref, "T")[0] == "null" else []
     if parent and field.field_type in (pymupdf.PDF_WIDGET_TYPE_CHECKBOX, pymupdf.PDF_WIDGET_TYPE_RADIOBUTTON):
         state = doc.xref_get_key(xref, "AS")[1][1:]
         name = "/" + quote(state, safe="").replace("%", "#")   # how a PDF writes spaces and other letters in a name
         doc.xref_set_key(parent[0], "V", name)
-        boxes = _refs(doc, parent[0], "Kids") if field.field_type == pymupdf.PDF_WIDGET_TYPE_CHECKBOX else []
+        boxes = refs(doc, parent[0], "Kids") if field.field_type == pymupdf.PDF_WIDGET_TYPE_CHECKBOX else []
         for box in boxes:   # such as Yes and No: only one stays ticked
             doc.xref_set_key(box, "V", "null")
             if box != xref:
@@ -326,7 +326,7 @@ def arrange(doc, order):
     out = set(range(len(doc))) - set(order)
     sheets = [doc.page_xref(n) for n in range(len(doc))]
     kids = [sheets[n] for n in order]
-    kept = {*kids}.union(*(_refs(doc, x, "Annots") for x in kids))   # one object can be used on several pages
+    kept = {*kids}.union(*(refs(doc, x, "Annots") for x in kids))   # one object can be used on several pages
     gone = {x for n in out for x in (sheets[n], *(a[0] for a in doc[n].annot_xrefs()))} - kept - {0}
     if out:
         for n in out:
@@ -355,8 +355,8 @@ def _drop_bookmarks(doc, out):
     for ((level, _, page, *_), x), after in reversed(list(zip(toc, [t[0][0] for t in toc[1:]] + [0]))):
         if page - 1 not in out and (page > 0 or after <= level):   # a heading may only group those below it
             continue
-        up, before, below = (_refs(doc, x, key) for key in ("Parent", "Prev", "Next"))
-        if _refs(doc, x, "First") or not up:
+        up, before, below = (refs(doc, x, key) for key in ("Parent", "Prev", "Next"))
+        if refs(doc, x, "First") or not up:
             doc._remove_toc_item(x)
             continue
         for at, key, to in ((before or up, "Next" if before else "First", below), (below or up, "Prev" if below else "Last", before)):
@@ -365,4 +365,4 @@ def _drop_bookmarks(doc, out):
             count = int(doc.xref_get_key(up[0], "Count")[1].replace("null", "0"))
             if count:
                 doc.xref_set_key(up[0], "Count", str(count - 1 if count > 0 else count + 1))
-            up = _refs(doc, up[0], "Parent") if count > 0 else []
+            up = refs(doc, up[0], "Parent") if count > 0 else []

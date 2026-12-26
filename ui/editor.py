@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QApplication, QFileDialog, QFrame, QHBoxLayout, QLineEdit, QMenu, QPlainTextEdit, QSpinBox, QTextEdit, QVBoxLayout, QWidget,
 )
 
-from core import edit, textedit
+from core import edit, layers, textedit
 from core.document import PdfFile, open_pdf
 from core.system import MAC, keys
 
@@ -660,7 +660,11 @@ class Editor(QWidget):
                 from core.to_pdf import add_image
                 other = pymupdf.open()
                 add_image(other, path, {"size": "A4"})
+            hidden = layers.mark(other)
             doc.insert_pdf(other, start_at=after + 1)
+            if hidden:
+                layers.keep(doc)
+                self.file.doc = self.file.load(self.file.snapshot())   # an open PDF reads its list of layers only once
         if self.change(insert):
             self.grid.choose([after + 1], True)
             self.canvas.go_to(after + 1)
