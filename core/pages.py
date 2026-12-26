@@ -292,16 +292,36 @@ def ocr(job):
 
 def grayscale(job):
     for path, doc in job.each_pdf():
-        doc.recolor(1)
+        tinted = set()
+        doc.recolor(1)   # also how notes look, so drawing those anew would only lose their words and style
         for page in doc:
-            for annot in page.annots():
-                c = annot.colors
-                gray = {k: [sum(a * b for a, b in zip(v, (0.299, 0.587, 0.114)))] * 3
-                        for k, v in c.items() if v and len(v) == 3}
-                if gray:
-                    annot.set_colors(**gray)
-                    annot.update()
+            boxes = [w.xref for w in page.widgets() if w.field_type != pymupdf.PDF_WIDGET_TYPE_SIGNATURE]
+            notes = [a.xref for a in page.annots()]
+            for x in notes + boxes:
+                for key in ("C", "IC", "MK/BG", "MK/BC"):
+                    rgb = doc.xref_get_key(x, key)[1].strip("[]").split()
+                    if len(rgb) == 3:
+                        doc.xref_set_key(x, key, "[%g]" % _gray(rgb))
+                        tinted.add(x)
+                for owner in (x, *edit.refs(doc, x, "Parent")):   # a form box may leave its style to its field
+                    style = doc.xref_get_key(owner, "DA")[1]
+                    gray = re.sub(r"([\d.]+) +([\d.]+) +([\d.]+) +rg", lambda m: "%g g" % _gray(m.groups()), style)
+                    if gray != style:
+                        doc.xref_set_key(owner, "DA", pymupdf.get_pdf_str(gray))
+                        tinted.add(owner)
+                    if owner in tinted:
+                        tinted.add(x)
+            for x in notes:
+                if doc.xref_get_key(x, "AP/N")[0] == "null":
+                    page.load_annot(x).update()
+            for x in boxes:   # recolor() leaves these out
+                if x in tinted:
+                    page.load_widget(x).update()
         job.save(doc, job.out(path, " - grayscale"))
+
+
+def _gray(rgb):
+    return sum(float(v) * share for v, share in zip(rgb, (0.299, 0.587, 0.114)))
 
 
 def _bake(doc):
