@@ -337,6 +337,7 @@ class Canvas(QGraphicsView):
         at = at if at is not None else QPointF(self.viewport().rect().center())
         spot = self.mapToScene(at.toPoint())
         self.glide.stop()
+        self.goal = None
         self.zoom = zoom
         self.setTransform(QTransform.fromScale(zoom * BASE, zoom * BASE))
         moved = self.mapFromScene(spot) - at.toPoint()
@@ -472,6 +473,7 @@ class Canvas(QGraphicsView):
         if e.button() == Qt.MiddleButton or e.button() == Qt.LeftButton and (self.tool == "hand" or self.space):
             self.start = ("pan", e.position(), self.horizontalScrollBar().value(), self.verticalScrollBar().value())
             self.glide.stop()
+            self.goal = None
             self.viewport().setCursor(Qt.ClosedHandCursor)
             return
         if e.button() != Qt.LeftButton or not self.doc:
@@ -677,7 +679,7 @@ class Canvas(QGraphicsView):
             self.start = ("move", n, p) if self.annot[2] else None
             return
         if link := self._link(page, p):
-            if link.get("page", -1) >= 0 and link["kind"] == pymupdf.LINK_GOTO:
+            if link.get("page", -1) >= 0 and link["kind"] in (pymupdf.LINK_GOTO, pymupdf.LINK_NAMED):
                 self.go_to(link["page"])
             elif link.get("uri"):
                 self.open_link(link["uri"])
@@ -896,6 +898,7 @@ class Canvas(QGraphicsView):
         x = min(max(p.x - w / 2, 0), room.width() - w)
         y = min(max(p.y - h / 2, 0), room.height() - h)
         self.placer = Placer(pm, QRectF(x, y, w, h).translated(self.items_[n].pos()))
+        self.placer.picture = self.stamp   # another one may be chosen before this one is settled
         self.placer.done.connect(self._place_done)
         self.scene().addItem(self.placer)
         self.said.emit("Drag to move, pull a corner to resize, then press Enter", self.tool)
@@ -906,7 +909,7 @@ class Canvas(QGraphicsView):
         if keep:
             middle = placer.rect.center()
             n = min(range(len(self.items_)), key=lambda k: abs(self.items_[k].y() + self.items_[k].size.height() / 2 - middle.y()))
-            r, data = placer.rect.translated(-self.items_[n].pos()), self.stamp
+            r, data = placer.rect.translated(-self.items_[n].pos()), placer.picture
             self.change.emit(lambda doc: edit.add_image(doc[n], (r.left(), r.top(), r.right(), r.bottom()), data), [n], "")
             self.placed.emit()
 

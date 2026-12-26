@@ -10,6 +10,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 _home = tempfile.TemporaryDirectory(prefix="edit-pdf-ui-")   # never touch real settings or signatures
 
 import pymupdf
+from PIL import Image
 from PySide6.QtCore import QMimeData, QPoint, QPointF, QProcess, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QDropEvent, QFileOpenEvent
 from PySide6.QtTest import QTest
@@ -309,6 +310,15 @@ class Ui(ToolCase):
         self.assertEqual(len(self.doc()[1].get_images()), 2)
         self.assertEqual(self.c.tool, "select")
 
+        red, blue = self.dir / "red.png", self.dir / "blue.png"   # the second is chosen while the first still waits
+        for path, size, color in ((red, (200, 100), "red"), (blue, (100, 200), "blue")):
+            Image.new("RGB", size, color).save(path)
+            with mock.patch.object(QFileDialog, "getOpenFileName", lambda *a: (str(path), "")):
+                self.e.set_tool("image")
+            self.click(1, 400, 200 if path is red else 700)
+        self.key(Qt.Key_Return)
+        self.assertEqual([(i["width"], i["height"]) for i in self.doc()[1].get_image_info()[-2:]], [(200, 100), (100, 200)])
+
         from ui.sign import SignDialog
 
         def draw():
@@ -325,7 +335,7 @@ class Ui(ToolCase):
         self.assertEqual(len(self.doc()[2].get_images()), 2)
         # Paper around a photographed signature disappears.
         dialog = SignDialog()
-        from PIL import Image, ImageDraw
+        from PIL import ImageDraw
         im = Image.new("RGB", (600, 300), (225, 220, 210))
         ImageDraw.Draw(im).line((100, 150, 500, 170), (20, 20, 90), 6)
         im.save(self.dir / "sig.jpg")
@@ -399,6 +409,33 @@ class Ui(ToolCase):
         self.assertAlmostEqual(sharp, 595 * 2 * 96 / 72 * self.c.devicePixelRatioF(), delta=3)
         self.assertEqual(self.e.percent.text(), "200%")
         self.assertEqual(self.c.current, 4)
+
+    def test_glide_ends_where_zooming_starts(self):
+        self.open(12)
+        self.c.go_to(6, smooth=False)
+        self.settle()
+        for stop in (lambda: self.c.set_zoom(self.c.zoom * 1.3), lambda: self.c.set_zoom(self.c.zoom / 1.3),
+                     lambda: QTest.mouseClick(self.c.viewport(), Qt.MiddleButton, Qt.NoModifier, QPoint(300, 300))):
+            self.key(Qt.Key_Down)
+            stop()
+            self.key(Qt.Key_Down)
+            self.settle()
+            self.assertEqual(self.c.current, 6)
+
+    def test_links_to_named_places(self):
+        path = self.report(pages=4)
+        doc = pymupdf.open(path)
+        doc.xref_set_key(doc.pdf_catalog(), "Dests", f"<</there[{doc[3].xref} 0 R/Fit]>>")
+        doc[0].insert_link({"kind": pymupdf.LINK_GOTO, "from": pymupdf.Rect(300, 500, 400, 520), "page": 1})
+        link = doc[0].get_links()[-1]["xref"]
+        doc.update_object(link, "<</Type/Annot/Subtype/Link/Rect[300 322 400 342]/Dest/there>>")
+        self.path = self.dir / "links.pdf"
+        doc.save(self.path)
+        self.w.open_path(self.path)
+        self.settle()
+        self.click(0, 350, 510)
+        self.settle()
+        self.assertEqual(self.c.current, 3)
 
     # ---- files ----
     def test_locked_file(self):
