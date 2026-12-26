@@ -275,6 +275,27 @@ class Ui(ToolCase):
         self.assertEqual([w.field_value for w in self.doc()[0].widgets()][0], "Asha")
         self.assertNotIn([w.field_value for w in self.doc()[0].widgets()][1], (False, "Off"))
 
+    def test_form_choice_with_an_ampersand(self):
+        self.path = self.report()
+        doc, field = pymupdf.open("pdf", self.path.read_bytes()), pymupdf.Widget()
+        field.field_name, field.field_type, field.rect = "team", pymupdf.PDF_WIDGET_TYPE_COMBOBOX, pymupdf.Rect(300, 500, 450, 520)
+        field.choice_values = ["Sales", "R&D"]
+        doc[0].add_widget(field)
+        doc.save(self.path)
+        self.w.open_path(self.path)
+        self.settle()
+        shown = []
+
+        def choose():
+            menu = QApplication.activePopupWidget()
+            shown.extend(a.text() for a in menu.actions())
+            menu.actions()[1].trigger()
+            menu.close()
+        QTimer.singleShot(200, choose)
+        self.click(0, 370, 510)
+        self.assertEqual(shown, ["Sales", "R&&D"])   # one & alone would underline the next letter
+        self.assertEqual(next(self.doc()[0].widgets()).field_value, "R&D")
+
     def test_answer_shown_on_two_pages(self):
         path = self.report(pages=2)
         doc = pymupdf.open(path)

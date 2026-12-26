@@ -752,7 +752,7 @@ class Canvas(QGraphicsView):
             menu = QMenu(self)
             for choice in widget.choice_values or []:
                 value, text = choice if isinstance(choice, (tuple, list)) else (choice, choice)
-                menu.addAction(str(text), lambda v=value, t=str(text): self.change.emit(
+                menu.addAction(str(text).replace("&", "&&"), lambda v=value, t=str(text): self.change.emit(
                     lambda doc: edit.fill(doc[n], xref, v, t), None, ""))
             menu.exec(QCursor.pos())
         elif kind == pymupdf.PDF_WIDGET_TYPE_TEXT:
