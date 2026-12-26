@@ -4,6 +4,7 @@ Word, Markdown, HTML and e-book export all build on this.
 """
 import re
 from dataclasses import dataclass, field
+from itertools import groupby
 from statistics import median
 
 import pymupdf
@@ -82,19 +83,71 @@ def _add(runs, run):
         runs.append(run)
 
 
-def read_tables(page):
-    """Tables with drawn borders. Guessing at borderless ones garbles normal text."""
+def read_blocks(page, more=0):
+    """The text of a page, down to single letters. With flags for more, also pictures and so on."""
+    blocks = page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP | more)["blocks"]
+    lines = [line for b in blocks if b["type"] == 0 for line in b["lines"]]
+    for line in lines:
+        for s in line["spans"]:
+            for c in s["chars"]:   # half a letter can't be written to a file
+                c["c"] = "\ufffd" if "\ud800" <= c["c"] <= "\udfff" else c["c"]
+            s["text"] = "".join(c["c"] for c in s["chars"])
+    return blocks
+
+
+def _rows(pieces):
+    """Pieces of text, as (box, text), in printed rows from top to bottom."""
+    rows = []
+    for box, text in sorted(pieces, key=lambda p: p[0].y1):
+        if rows and box.y1 - rows[-1][0][0].y1 < 0.35 * min(box.height, rows[-1][0][0].height):
+            rows[-1].append((box, text))
+        else:
+            rows.append([(box, text)])
+    for row in rows:
+        row.sort(key=lambda p: p[0].x0)
+    return rows
+
+
+def read_tables(page, blocks):
+    """Tables with drawn borders. Guessing at borderless ones garbles normal text.
+
+    The lines of text that stand in them get the mark "inside"."""
     if not page.get_drawings():
         return []
-    found = []
+    found, lines = [], [line for b in blocks if b["type"] == 0 for line in b["lines"]]
     for t in page.find_tables().tables:
-        rows = [[(c or "").strip() for c in row] for row in t.extract()]
+        # Not t.extract(): it sorts letters by position, which turns Urdu around and splits Hindi.
+        grid, texts, inside = t.rows, {}, []
+        for line in lines:
+            box = pymupdf.Rect(line["bbox"])
+            near = [(r, n, c) for r, row in enumerate(grid) if row.bbox[1] < box.y1 and row.bbox[3] > box.y0
+                    for n, c in enumerate(row.cells) if c and c[0] < box.x1 and c[2] > box.x0]
+            letters = []
+            for c in (c for s in line["spans"] for c in s["chars"] if near):
+                x, y = (c["bbox"][0] + c["bbox"][2]) / 2, (c["bbox"][1] + c["bbox"][3]) / 2
+                letters.append((c["c"], next(((r, n) for r, n, (x0, y0, x1, y1) in near if x0 <= x < x1 and y0 <= y < y1), None)))
+            solid = [cell for c, cell in letters if not c.isspace()]
+            # A wrongly guessed edge can run through words beside the table; a line is never torn apart.
+            if sum(cell is not None for cell in solid) * 2 <= len(solid):
+                continue
+            inside.append(line)
+            parts, last = {}, next(cell for cell in solid if cell)
+            for c, cell in letters:
+                last = cell or last
+                parts[last] = parts.get(last, "") + c
+            for cell, text in parts.items():
+                if text.strip():
+                    texts.setdefault(cell, []).append((box, " ".join(text.split())))
+        rows = [["\n".join(" ".join(p[1] for p in row) for row in _rows(texts.get((r, n), []))) for n in range(t.col_count)]
+                for r in range(len(grid))]
         rows = [r for r in rows if any(r)]   # doubled lines look like extra, empty cells
         used = [n for n in range(t.col_count) if any(r[n] for r in rows)]
         rows = [[r[n] for n in used] for r in rows]
         if len(used) > 1 and len(rows) > 1:
+            for line in inside:
+                line["inside"] = True
             box = pymupdf.Rect(t.bbox)
-            lefts = [min((r.cells[n][0] for r in t.rows if r.cells[n]), default=None) for n in used]
+            lefts = [min((r.cells[n][0] for r in grid if r.cells[n]), default=None) for n in used]
             ends = lefts[1:] + [box.x1]
             good = all(a is not None and b is not None and b - a > 5 for a, b in zip(lefts, ends))
             found.append(Table(rows, box, [b - a for a, b in zip(lefts, ends)] if good else []))
@@ -105,24 +158,20 @@ def read_page(page, pictures=True):
     """Everything on the page as a list of Para, Table and Picture."""
     upright(page)
     links = [(pymupdf.Rect(k["from"]), k["uri"]) for k in page.get_links() if k.get("uri")]
-    items = list(read_tables(page))
-    boxes = [t.box for t in items]
-    data = page.get_text("dict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_PRESERVE_IMAGES
-                         | pymupdf.TEXT_MEDIABOX_CLIP)
-    blocks = data["blocks"]
+    blocks = read_blocks(page, pymupdf.TEXT_PRESERVE_IMAGES)
+    items = read_tables(page, blocks)
     texts = [b for b in blocks if b["type"] == 0]
     left = min((b["bbox"][0] for b in texts), default=0)
     right = max((b["bbox"][2] for b in texts), default=page.rect.width)
     for b in blocks:
         box = pymupdf.Rect(b["bbox"])
-        middle = pymupdf.Point((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2)
-        if any(middle in t for t in boxes):
-            continue
         if b["type"] == 1:
             if pictures and box.width > 8 and box.height > 8 and b["image"]:
                 items.append(Picture(b["image"], b["ext"], box))
             continue
-        items += _paragraphs(b, left, right, links)
+        for inside, lines in groupby(b["lines"], lambda line: "inside" in line):
+            if not inside:   # words close to a table often share a block with its rows
+                items += _paragraphs(lines, left, right, links)
     items.sort(key=lambda i: (round(i.box.y0), i.box.x0) if not _columns(texts, page.rect.width)
                else (i.box.x0 > page.rect.width / 2 - 5, round(i.box.y0)))
     return _join_rows(items, left)
@@ -137,9 +186,9 @@ def _columns(texts, width):
     return l >= 2 and r >= 2 and cross <= 1
 
 
-def _paragraphs(block, left, right, links):
+def _paragraphs(lines, left, right, links):
     rows = []   # lines printed on the same height belong together, tabs between them
-    for line in block["lines"]:
+    for line in lines:
         if not "".join(s["text"] for s in line["spans"]).strip():
             continue
         box = pymupdf.Rect(line["bbox"])
@@ -226,7 +275,7 @@ def mark_headings(pages):
 def table_rows(page):
     """The page as spreadsheet rows: real tables, else text lined up in columns."""
     upright(page)
-    tables = read_tables(page)
+    tables = read_tables(page, read_blocks(page))
     if tables:
         return [t.rows for t in tables]
     lines = {}

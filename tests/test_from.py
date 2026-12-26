@@ -81,6 +81,24 @@ class FromPdf(ToolCase):
         self.assertEqual([[c.value for c in r] for r in sheet.rows], [["Name", "Qty", "Rate"], ["Green tea leaf", 2, 50.5], ["Milk", 10, "=1+1"]])
         self.assertEqual(sheet["C3"].data_type, "s")
 
+    def test_words_and_pictures_at_a_table(self):
+        import docx
+        doc = pymupdf.open()
+        p = doc.new_page()
+        p.insert_text((77, 97), "Order from May")
+        grid(p, 72, 100, [("Item", "Price"), ("Tea <green>", "a*b_c"), ("Milk", "4.00")])
+        p.insert_text((77, 153), "Total due: 9.00")
+        p.insert_text((77, 167), "Pay to account 12-34")
+        p.insert_image((250, 114, 275, 128), stream=picture())
+        word, md, page = self.convert(doc, "pdf-word", "pdf-md", "pdf-html")
+        word = docx.Document(word)
+        self.assertEqual([p.text for p in word.paragraphs if p.text], ["Order from May", "Total due: 9.00", "Pay to account 12-34"])
+        self.assertEqual((len(word.tables[0].rows), len(word.inline_shapes)), (3, 1))
+        self.assertIn(r"| Tea \<green\> | a\*b\_c |", md.read_text())
+        for text in (md.read_text(), page.read_text()):
+            for words in ("Order from May", "Total due", "Pay to account", "Milk"):
+                self.assertEqual(text.count(words), 1, words)
+
     def test_decimal_commas_stay_as_written(self):
         import openpyxl
         for rows, want in (([("Tee", "12,50"), ("Tisch", "1.250"), ("Kisten", "1250")], ["12,50", "1.250", 1250]),

@@ -366,10 +366,15 @@ def to_text(job):
         job.write(job.out(path, "", ".txt"), "\n\f\n".join(p.get_text(sort=True).strip() for p in doc) + "\n")
 
 
+def _md(text):
+    """Text whose signs have no meaning in Markdown."""
+    return re.sub(r"([\\`*_\[\]<>])", r"\\\1", text)
+
+
 def _md_runs(runs):
     out = ""
     for r in runs:
-        text = re.sub(r"([\\`*_\[\]<>])", r"\\\1", r.text.replace("\t", "  "))
+        text = _md(r.text.replace("\t", "  "))
         core = text.strip()
         if core:
             mark = "**" * r.bold + "*" * r.italic
@@ -385,7 +390,7 @@ def markdown(job, path, doc):
     for items in _read(job, path, doc, pictures=False):
         for item in items:
             if isinstance(item, Table):
-                rows = [[c.replace("|", "\\|").replace("\n", "<br>") for c in r] for r in item.rows]
+                rows = [[_md(c).replace("|", "\\|").replace("\n", "<br>") for c in r] for r in item.rows]
                 out.append("\n".join("| " + " | ".join(r) + " |" for r in
                                      [rows[0], ["---"] * len(rows[0]), *rows[1:]]))
             elif isinstance(item, Para) and item.text.strip():
