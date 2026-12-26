@@ -244,6 +244,9 @@ hello
         text = self.pdf("web-pdf", self.file("page.html", f"""<h1>Bill</h1><img src="red.png"><iframe src="inner.html"></iframe>
             <iframe src="secret.txt"></iframe><iframe src="./"></iframe><link rel="preconnect" href="{url}"><script>
             const get = new XMLHttpRequest(); get.onload = () => document.body.append(get.responseText); get.open('GET', 'secret.txt'); get.send()
+            for (const from of [window, document.body.appendChild(document.createElement('iframe')).contentWindow]) {{
+                const code = `fetch('${{new URL('secret.txt', location)}}').then(r => r.text()).then(postMessage)`
+                new from.Worker(URL.createObjectURL(new Blob([code]))).onmessage = e => document.body.append(e.data) }}
             new WebSocket('{url.replace("http", "ws")}/')</script>"""))[0]
         self.assertTrue(text.get_images())
         self.assertIn("inner page", text.get_text())

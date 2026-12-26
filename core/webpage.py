@@ -8,7 +8,8 @@ import sys
 from PySide6.QtCore import QMarginsF, QTimer, QUrl
 from PySide6.QtGui import QPageLayout, QPageSize
 from PySide6.QtNetwork import QNetworkProxy
-from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineUrlRequestInfo as Info, QWebEngineUrlRequestInterceptor
+from PySide6.QtWebEngineCore import (QWebEnginePage, QWebEngineProfile, QWebEngineScript, QWebEngineUrlRequestInfo as Info,
+                                     QWebEngineUrlRequestInterceptor)
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QApplication
 from shiboken6 import delete
@@ -19,6 +20,15 @@ LOOKS = (Info.ResourceTypeImage, Info.ResourceTypeStylesheet, Info.ResourceTypeS
          Info.ResourceTypeMedia, Info.ResourceTypeFavicon)
 FRAMES = (Info.ResourceTypeMainFrame, Info.ResourceTypeSubFrame)
 PATIENCE = 45000
+# What a worker of a page reads never passes the guard, so there are none. A rule also holds for empty frames, which no script reaches.
+NO_WORKERS = """(() => {
+    const [head, rule] = ["head", "meta"].map(name => document.createElementNS("http://www.w3.org/1999/xhtml", name))
+    rule.httpEquiv = "Content-Security-Policy"
+    rule.content = "worker-src 'none'"
+    head.append(rule)
+    document.append(head)
+    head.remove()
+})()"""
 
 
 class Page(QWebEnginePage):
@@ -60,6 +70,12 @@ def main(address, out, landscape):
     guard = Guard(address)
     if local:
         profile.setUrlRequestInterceptor(guard)
+        rule = QWebEngineScript()
+        rule.setSourceCode(NO_WORKERS)
+        rule.setInjectionPoint(QWebEngineScript.DocumentCreation)
+        rule.setWorldId(QWebEngineScript.MainWorld)
+        rule.setRunsOnSubFrames(True)
+        profile.scripts().insert(rule)
     page = Page(profile)
     view = QWebEngineView()   # without one a page is 0 pixels wide and hidden, and its charts stay empty
     view.setPage(page)
