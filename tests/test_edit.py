@@ -209,6 +209,14 @@ class EditPage(ToolCase):
         self.assertIn("India", page.get_text())
         self.assertEqual(next(page.widgets()).field_value, "IN")
 
+    def test_crop_up_to_the_edge(self):
+        for low in (-10.29, 20.456, 33.3333):   # pages that don't start at 0
+            page = self.page()
+            self.doc.xref_set_key(page.xref, "MediaBox", f"[4.0974 {low} 599.2506 831.6834]")
+            corner = self.save().rect.br
+            edit.crop(self.doc, [0], (50, 50, *corner))
+            self.assertLess(abs(self.save().rect.br - (corner - (50, 50))), 0.01)
+
     def test_crop_and_reorder(self):
         self.page()
         edit.crop(self.doc, [0, 1], (50, 50, 400, 500))

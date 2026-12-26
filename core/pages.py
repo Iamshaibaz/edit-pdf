@@ -12,7 +12,7 @@ import pymupdf
 from . import draw, edit, spoken
 from .job import ToolError, color, is_pdf, page_list
 from .system import ROOT, program
-from .upright import upright
+from .upright import set_crop, upright
 
 SIZES = {"A3": (842, 1191), "A4": (595, 842), "A5": (420, 595),
          "Letter": (612, 792), "Legal": (612, 1008)}
@@ -409,7 +409,7 @@ def crop_page(page, area):
     if area.is_empty or area.width < 10 or area.height < 10:
         raise ToolError("Those margins leave nothing of the page.")
     box = page.cropbox
-    page.set_cropbox(pymupdf.Rect(area) + (box.x0, box.y0, box.x0, box.y0))
+    set_crop(page, pymupdf.Rect(area) + (box.x0, box.y0, box.x0, box.y0))
 
 
 def metadata(job):
