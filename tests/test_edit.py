@@ -96,6 +96,17 @@ class EditPage(ToolCase):
                 self.assertEqual((round(ink.opacity, 1), line.border["dashes"]), (0.4, (4, 3)))
                 self.assertLess(max(abs(p - q) for p, q in zip(pymupdf.Point(line.vertices[0]) * page.rotation_matrix, (340, 375))), 0.1)
 
+    def test_moved_notes_keep_their_look(self):
+        page = self.page()
+        stamp, box = page.add_stamp_annot((300, 400, 500, 440), 0), page.add_freetext_annot((300, 500, 500, 540), "Big and small")
+        for a in (stamp, box):
+            look = int(self.doc.xref_get_key(a.xref, "AP/N")[1].split()[0])
+            self.doc.update_stream(look, self.doc.xref_stream(look) + b" 0 0 1 rg 5 5 60 9 re f")
+        before = self.save().get_pixmap(clip=(280, 380, 520, 560))
+        for a in [a.xref for a in self.doc[0].annots()]:
+            edit.move_annot(self.doc[0], a, 40, -25)
+        self.assertLooksLike(before, self.save().get_pixmap(clip=(320, 355, 560, 535)), 0.3)
+
     def test_redact_removes_but_whiteout_covers(self):
         page = self.page(90)
         r = (page.search_for("banana")[0] * page.rotation_matrix).normalize()
@@ -216,6 +227,22 @@ class EditPage(ToolCase):
             edit.fill(doc[0], x, not edit.ticked(doc, x))
             self.assertEqual([edit.ticked(doc, b) for b in boxes], [b == x and want != "/Off" for b in boxes])
             self.assertEqual(doc.xref_get_key(field, "V"), ("name", want))
+
+    def test_a_name_on_every_page_changes_everywhere(self):
+        doc = pymupdf.open()
+        field = doc.get_new_xref()
+        for _ in range(2):
+            page = doc.new_page()
+            edit.add_field(page, "text", (100, 100, 300, 120))
+            edit.fill(page, next(page.widgets()).xref, "Old name")
+        boxes = [next(page.widgets()).xref for page in doc]
+        doc.update_object(field, f"<</FT/Tx/T(who)/V(Old name)/Kids[{' '.join(f'{x} 0 R' for x in boxes)}]>>")
+        for x in boxes:
+            for key, value in (("T", "null"), ("V", "null"), ("Parent", f"{field} 0 R")):
+                doc.xref_set_key(x, key, value)
+        doc = pymupdf.open("pdf", doc.tobytes())
+        edit.fill(doc[0], boxes[0], "Asha Rao")
+        self.assertEqual([p.get_text().strip() for p in pymupdf.open("pdf", doc.tobytes())], ["Asha Rao"] * 2)
 
     def test_choice_shows_its_words_and_keeps_its_code(self):
         page = self.page()

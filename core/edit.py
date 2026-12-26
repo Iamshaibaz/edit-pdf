@@ -244,16 +244,22 @@ def fill(page, xref, value, label=None):
     field.field_value = " " if shown == "" else shown   # PyMuPDF would leave the old answer when there is no new one
     field.update()
     parent = refs(doc, xref, "Parent") if doc.xref_get_key(xref, "T")[0] == "null" else []
-    if parent and field.field_type in (pymupdf.PDF_WIDGET_TYPE_CHECKBOX, pymupdf.PDF_WIDGET_TYPE_RADIOBUTTON):
+    boxes = refs(doc, parent[0], "Kids") if parent else []
+    if field.field_type not in (pymupdf.PDF_WIDGET_TYPE_CHECKBOX, pymupdf.PDF_WIDGET_TYPE_RADIOBUTTON):
+        for sheet in doc if len(boxes) > 1 else ():   # such as a name that every page repeats
+            for other in sheet.widgets():
+                if other.xref in boxes and other.xref != xref:
+                    other.field_value = field.field_value
+                    other.update()
+    elif parent:
         state = doc.xref_get_key(xref, "AS")[1][1:]
         name = "/" + quote(state, safe="").replace("%", "#")   # how a PDF writes spaces and other letters in a name
         doc.xref_set_key(parent[0], "V", name)
-        boxes = refs(doc, parent[0], "Kids") if field.field_type == pymupdf.PDF_WIDGET_TYPE_CHECKBOX else []
-        for box in boxes:   # such as Yes and No: only one stays ticked
+        for box in boxes if field.field_type == pymupdf.PDF_WIDGET_TYPE_CHECKBOX else ():   # such as Yes and No: only one stays ticked
             doc.xref_set_key(box, "V", "null")
             if box != xref:
                 doc.xref_set_key(box, "AS", name if doc.xref_get_key(box, "AP/N/" + state)[0] != "null" else "/Off")
-    elif shown != value or value == "":
+    if shown != value or value == "":
         doc.xref_set_key(*parent or [xref], "V", pymupdf.get_pdf_str(value))
 
 
@@ -285,17 +291,16 @@ def set_note(page, xref, text):
 
 
 def move_annot(page, xref, dx, dy):
-    a, m, doc = _annot(page, xref), page.derotation_matrix, page.parent
-    step = pymupdf.Point(dx, dy) * m - pymupdf.Point(0, 0) * m
-    # Lines and strokes are made of points, which have to move along with the box. The stored look follows the box
-    # by itself, so it is not drawn again: strength, dashes, line ends and size stay as they were.
-    drawn, step = doc.xref_get_key(xref, "AP/N")[0] == "xref", step / draw.unit(page)
-    for key in ("Rect", "L", "InkList", "CL"):
+    """The stored look follows the box by itself. It is not drawn again, so words, strength and dashes stay as they were."""
+    m, doc = page.derotation_matrix, page.parent
+    step = (pymupdf.Point(dx, dy) * m - pymupdf.Point(0, 0) * m) / draw.unit(page)
+    for key in ("Rect", "L", "InkList", "CL"):   # those made of points have them besides the box
         kind, value = doc.xref_get_key(xref, key)
-        if kind == "array" and not REF.search(value):
+        value = REF.sub(lambda r: doc.xref_object(int(r[1]), compressed=True), value)
+        if kind in ("array", "xref"):
             doc.xref_set_key(xref, key, PAIR.sub(lambda p: f"{float(p[1]) + step.x:g} {float(p[2]) - step.y:g}", value))
-    if not drawn:
-        a.update()
+    if doc.xref_get_key(xref, "AP/N")[0] == "null":
+        _annot(page, xref).update()
 
 
 def move_pages(doc, pages, before):
