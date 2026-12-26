@@ -139,11 +139,18 @@ def resize(job):
             spots.append(pymupdf.Matrix(zoom, 0, 0, zoom, (w - r.width * zoom) / 2, (h - r.height * zoom) / 2))
         for page, new, spot in zip(doc, out, spots):   # links are not part of what is shown
             for link in page.get_links():
-                link["from"] *= spot
-                if link.get("page", -1) >= 0:
-                    link |= {"kind": pymupdf.LINK_GOTO, "to": pymupdf.Point(link.get("to") or (0, 0)) * spots[link["page"]]}
-                if link["kind"] in (pymupdf.LINK_GOTO, pymupdf.LINK_URI):
-                    new.insert_link(link)
+                if link["kind"] in (pymupdf.LINK_GOTO, pymupdf.LINK_NAMED) and link.get("page", -1) >= 0:
+                    new.insert_link({"kind": pymupdf.LINK_GOTO, "from": link["from"] * spot, "page": link["page"],
+                                     "to": pymupdf.Point(link.get("to") or (0, 0)) * spots[link["page"]]})
+            for x, kind, _ in page.annot_xrefs():
+                if kind != pymupdf.PDF_ANNOT_LINK or doc.xref_get_key(x, "A/S")[1] not in ("/URI", "/Launch", "/GoToR"):
+                    continue
+                how, action = doc.xref_get_key(x, "A")   # copied as it is, because insert_link() stumbles over some addresses
+                action = doc.xref_object(int(action.split()[0]), compressed=True) if how == "xref" else action
+                box = [float(v) for v in re.findall(r"[-+.\d]+", doc.xref_get_key(x, "Rect")[1])]
+                if len(box) == 4 and not layers.REF.search(action):
+                    new.insert_link({"kind": pymupdf.LINK_URI, "from": pymupdf.Rect(box) * page.transformation_matrix * spot, "uri": "-"})
+                    out.xref_set_key(new.annot_xrefs()[-1][0], "A", action)
         layers.keep(out)
         out.set_toc(doc.get_toc())
         out.set_metadata(doc.metadata)

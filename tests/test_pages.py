@@ -99,6 +99,9 @@ class Organize(ToolCase):
         page = doc[0]
         page.insert_link({"kind": pymupdf.LINK_GOTO, "from": page.search_for("Visible")[0], "page": 1, "to": pymupdf.Point(72, 90)})
         page.insert_link({"kind": pymupdf.LINK_URI, "from": page.search_for("Visible")[0], "uri": "https://example.com/"})
+        for action in ("GoToR/F(prices.pdf)/D[4/Fit]", "URI/URI(https://example.com/a\\(b)"):
+            page.insert_link({"kind": pymupdf.LINK_URI, "from": page.search_for("Visible")[0], "uri": "-"})
+            doc.xref_set_key(page.annot_xrefs()[-1][0], "A", f"<</S/{action}>>")
         doc.set_toc([[1, "Part", -1], [2, "Website", -1], [2, "Chapter", 2]])
         path = self.dir / "layers.pdf"
         doc.save(path)
@@ -111,7 +114,8 @@ class Organize(ToolCase):
             if tool == "merge":
                 self.assertEqual(doc.get_toc()[-3:], [[1, "layers", 2], [2, "Part", 3], [3, "Chapter", 3]])
             if tool == "resize":
-                self.assertEqual([k.get("uri") or k["page"] for k in doc[0].get_links()], [1, "https://example.com/"])
+                self.assertEqual([k.get("uri") or k.get("file") or k["page"] for k in doc[0].get_links()],
+                                 [1, "https://example.com/", "prices.pdf", "https://example.com/a(b"])
                 for link in doc[0].get_links():
                     self.assertIn("Visible", doc[0].get_textbox(link["from"] + (-1, -1, 1, 1)))
 
