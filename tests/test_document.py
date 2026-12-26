@@ -82,6 +82,15 @@ class Document(unittest.TestCase):
             f.save(Path(self.dir.name) / name)
             self.assertEqual(f.path.read_bytes(), before)
 
+    def test_file_with_missing_pages_is_refused(self):
+        doc = pymupdf.open()
+        for _ in range(2):
+            doc.new_page()
+        self.path.write_bytes(doc.tobytes().replace(b"\n%d 0 obj" % doc.page_xref(1), b"\n99 0 obj"))
+        self.assertEqual(len(pymupdf.open(self.path)), 2)
+        with self.assertRaisesRegex(ValueError, "Page 2 is missing"):
+            PdfFile.open(self.path)
+
 
 if __name__ == "__main__":
     unittest.main()

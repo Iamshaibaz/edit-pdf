@@ -1,4 +1,5 @@
 """The main window: start page, tools and editor, and moving between them."""
+import os
 from pathlib import Path
 
 from PySide6.QtCore import QEasingCurve, QProcess, QPropertyAnimation, QSettings
@@ -108,7 +109,7 @@ class Window(QMainWindow):
         return [value] if isinstance(value, str) else list(value or [])
 
     def recent_there(self):
-        return [p for p in self.recent() if Path(p).exists()]
+        return [p for p in self.recent() if os.path.exists(p)]
 
     def show_recent(self):
         self.home.set_recent(self.recent_there())
@@ -134,8 +135,8 @@ class Window(QMainWindow):
             self.open_path(path, start)
 
     def open_path(self, path, start=""):
-        path = Path(path)
-        if not path.is_file():
+        path = Path(os.path.abspath(path))
+        if not os.path.isfile(path):
             self.say(f"{path.name} is not there any more", "close")
             return self.show_recent()
         if ext(path) != "pdf":
@@ -153,12 +154,16 @@ class Window(QMainWindow):
                                                     + f"Password for {path.name}:", QLineEdit.Password)
                 if not ok or not password:
                     return
+            except OSError as ex:
+                return self.say(f"{path.name} could not be opened: {ex.strerror}", "close")
             except Exception:
                 self.say(f"{path.name} could not be opened. Repair PDF may be able to rescue it.", "close")
                 return
         QSettings().setValue("folder", str(path.parent))
         self.remember(path)
         self.show_editor(file, start)
+        if file.doc.is_repaired:
+            self.say("This PDF was damaged. Check that nothing is missing before you save it.", "note")
 
     def convert_first(self, path):
         tool = next((t for t in ("img-pdf", "word-pdf", "ppt-pdf", "excel-pdf", "web-pdf", "book-pdf", "text-pdf", "any-pdf")
@@ -196,7 +201,7 @@ class Window(QMainWindow):
     # ---- dropping files ----
     def dragEnterEvent(self, e):
         paths = [Path(u.toLocalFile()) for u in e.mimeData().urls() if u.isLocalFile()]
-        if paths and any(p.is_dir() or ext(p) in ALL for p in paths):
+        if paths and any(os.path.isdir(p) or ext(p) in ALL for p in paths):
             e.acceptProposedAction()
             self._hot(True)
 
@@ -214,6 +219,7 @@ class Window(QMainWindow):
         self.take_files(paths)
 
     def take_files(self, paths):
+        paths = [os.path.abspath(p) for p in paths]   # tools run in a folder of their own
         here = self.stack.currentWidget()
         if here is self.tools and self.tools.process:
             self.say("Wait until this is done, or cancel it first", "clock")

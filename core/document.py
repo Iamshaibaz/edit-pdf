@@ -68,6 +68,9 @@ class PdfFile:
     def open(cls, path, password=""):
         data = Path(path).read_bytes()   # all of it now: another program may write to the file while it is open
         doc = open_pdf(path, password, data)
+        for n in range(len(doc)):   # a file that was cut off can list pages it doesn't have, and saving would lose more
+            if doc.xref_object(doc.page_xref(n)) == "null" or not doc[n].rect:
+                raise ValueError(f"Page {n + 1} is missing.")
         return cls(doc, Path(path), password, data)
 
     @classmethod

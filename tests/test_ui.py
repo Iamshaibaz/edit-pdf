@@ -562,6 +562,31 @@ class Ui(ToolCase):
         self.w.open_path(bad)
         self.assertIn("could not be opened", self.w.toast.text.text())
         self.assertIsNone(self.e.file)
+        good = self.report()
+        good.write_bytes(good.read_bytes()[:-60])   # only its end is gone
+        self.w.open_path(good)
+        self.assertEqual(len(self.doc()), 3)
+        self.assertIn("damaged", self.w.toast.text.text())
+
+    @unittest.skipIf(os.geteuid() == 0, "root may read everything")
+    def test_recent_file_in_a_locked_folder(self):
+        (self.dir / "shared").mkdir()
+        path = self.report("shared/report.pdf")
+        self.w.open_path(path)
+        self.addCleanup(path.parent.chmod, 0o700)
+        path.parent.chmod(0)
+        self.assertNotIn(str(path), Window().recent_there())
+        self.w.open_path(path)
+        self.assertIn("not there", self.w.toast.text.text())
+
+    def test_names_from_the_command_line(self):
+        self.report("a.pdf")
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.dir)
+        self.w.take_files(["a.pdf"])
+        self.assertTrue(self.e.file.path.is_absolute())
+        self.w.take_files(["a.pdf", "a.pdf"])
+        self.assertEqual(self.w.tools.files, [self.e.file.path])
 
     # ---- tools ----
     def test_every_tool_screen_opens(self):

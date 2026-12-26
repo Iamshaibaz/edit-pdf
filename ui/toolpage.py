@@ -290,9 +290,9 @@ class ToolPage(QWidget):
     def add(self, paths):
         wrong = 0
         for path in map(Path, paths):
-            if path.is_dir():
+            if os.path.isdir(path):
                 self.add(sorted(p for p in path.iterdir() if ext(p) in self.tool.takes))
-            elif ext(path) not in self.tool.takes or not path.is_file():
+            elif ext(path) not in self.tool.takes or not os.path.isfile(path):
                 wrong += 1
             elif path not in self.files:
                 self.files = self.files + [path] if self.tool.many else [path]
