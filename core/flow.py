@@ -44,6 +44,7 @@ class Para:
     indent: float = 0
     tabs: list = field(default_factory=list)
     heading: int = 0
+    even: bool = False   # its lines start below each other, so it isn't set to the right
 
     @property
     def text(self):
@@ -272,6 +273,9 @@ def read_page(page, pictures=True):
     width = page.rect.width
     column = _by_column([i.box for i in items], width, _from_right(_words(texts))) if _columns(texts, width) else None
     items.sort(key=lambda i: column(i.box) if column else (round(i.box.y0), i.box.x0))
+    for n, (a, b) in enumerate(zip(items, items[1:])):   # an answer often stands a little higher than its question
+        if not column and isinstance(a, Para) and isinstance(b, Para) and b.box.x1 <= a.box.x0 + 1 and b.box.y0 - a.box.y0 < 0.4 * b.size:
+            items[n:n + 2] = b, a
     return _join_rows(items, left)
 
 
@@ -403,6 +407,7 @@ def _paragraphs(lines, left, right, links):
                 tail.text += " "
             for r in runs:
                 _add(last.runs, r)
+            last.even = abs(box.x0 - last.box.x0) < 1
             last.box = pymupdf.Rect(last.box.x0, last.box.y0, width, box.y1)
         else:
             paras.append(Para(runs, pymupdf.Rect(box), tabs=tabs))
@@ -410,7 +415,7 @@ def _paragraphs(lines, left, right, links):
         gap_l, gap_r = p.box.x0 - left, right - p.box.x1
         if gap_l > 20 and abs(gap_l - gap_r) < 6:
             p.align = "center"
-        elif gap_l > 0.4 * (right - left) and gap_r < 3:
+        elif gap_l > 0.4 * (right - left) and gap_r < 3 and not p.even:
             p.align = "right"
         else:
             p.indent = max(0, gap_l)

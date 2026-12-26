@@ -181,6 +181,20 @@ class FromPdf(ToolCase):
         text, table = (path.read_text("utf-8-sig") for path in self.convert(doc, "pdf-text", "pdf-csv"))
         self.assertEqual((text.split(), table.split("\n")[0]), (["I", "agree", "\u2713"], "I agree,\u2713"))
 
+    def test_answers_and_text_on_the_right(self):
+        import docx
+        doc = pymupdf.open()
+        p = doc.new_page()
+        p.insert_text((60, 115), "Name")
+        box = pymupdf.Widget()   # its words stand a little higher than the question
+        box.field_type, box.field_name, box.rect, box.field_value = pymupdf.PDF_WIDGET_TYPE_TEXT, "name", pymupdf.Rect(150, 100, 400, 122), "Anna Example"
+        box.text_fontsize = 11
+        p.add_widget(box)
+        p.insert_textbox((330, 200, 535, 400), "The words beside a picture start below each other on the left. " * 5)
+        paras = docx.Document(next(self.convert(doc, "pdf-word"))).paragraphs
+        self.assertEqual(next(p.text for p in paras if p.text), "Name\tAnna Example")
+        self.assertNotEqual(next(p for p in paras if "picture" in p.text).alignment, 2)
+
     def test_pictures_look_as_on_the_page(self):
         from core.flow import Para, Picture, read_page
         im = Image.new("RGBA", (120, 60), (0, 0, 255, 0))
