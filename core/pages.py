@@ -2,13 +2,14 @@
 import datetime
 import glob
 import os
+import re
 import subprocess
 from difflib import SequenceMatcher
 from pathlib import Path
 
 import pymupdf
 
-from . import draw
+from . import draw, edit, spoken
 from .job import ToolError, color, is_pdf, page_list
 from .system import ROOT, program
 from .upright import upright
@@ -457,25 +458,57 @@ def redact(job):
     if not words:
         raise ToolError("Write the words to remove, one per line.")
     fill = (0, 0, 0) if job["fill"] == "black" else (1, 1, 1)
+    # Like the search on a page: capital letters and line breaks make no difference.
+    any_word = re.compile("|".join(r"\s+".join(map(re.escape, w.split())) for w in sorted(words, key=len, reverse=True)), re.I)
     for path, doc in job.each_pdf():
-        hits = pictures = 0
+        hits, pictures, gone = 0, 0, set(words)
         for page in doc:
+            _, crop = doc.xref_get_key(page.xref, "CropBox")   # what was cropped away is still in the file
+            doc.xref_set_key(page.xref, "CropBox", f"[{' '.join(f'{v:.5f}' for v in page.mediabox)}]")
             found = [q for w in words for q in page.search_for(w, quads=True)]
+            edit.drop_fields(page, lambda f: any((q.ul + q.lr) / 2 in f.rect for q in found))
+            hits += len(found) + edit.drop_fields(page, lambda f: any_word.search(str(f.field_value or "")))
+            for link in page.get_links():
+                if any_word.search(link.get("uri") or ""):
+                    page.delete_link(link)
+                    hits += 1
+            for note in list(page.annots()):
+                said = {"Contents": note.info["content"], "T": note.info["title"], "Subj": note.info["subject"]}
+                kind, rich = doc.xref_get_key(note.xref, "RC")   # the same words with their looks
+                rich = rich if kind == "string" else ""
+                if any_word.search(note.get_text()):   # such as a stamp
+                    page.delete_annot(note)
+                elif any_word.search("\n".join([*said.values(), rich])):
+                    for key, text in said.items():
+                        if any_word.search(text):
+                            doc.xref_set_key(note.xref, key, pymupdf.get_pdf_str(any_word.sub("", text)))
+                    doc.xref_set_key(note.xref, "RC", "null")
+                    hits += 1
+            before = spoken.words_on(page)
             for q in found:
                 page.add_redact_annot(q, fill=fill)
             if found:
                 page.apply_redactions()
-            hits += len(found)
+            gone |= set(before - spoken.words_on(page))
+            spoken.forget(page, gone)
             pictures += not page.get_text().strip() and bool(page.get_images())
+            doc.xref_set_key(page.xref, "CropBox", crop)
+        spoken.forget_tags(doc, gone)
+        for n, (_, title, *_) in enumerate(doc.get_toc()):
+            if any_word.search(title):
+                doc.set_toc_item(n, title=any_word.sub("", title).strip() or "\u2026")
+                hits += 1
+        details = {k: v or "" for k, v in doc.metadata.items() if k not in ("format", "encryption")}
+        hits += sum(bool(any_word.search(v)) for v in details.values())
         if pictures:
             job.note(f"{path.name}: {pictures} pages are pictures, where words can't be found. "
                      "Run OCR PDF first, or cover them with the Redact tool in the editor.")
+        if doc.embfile_count():
+            job.note(f"{path.name}: the files attached to it were not searched.")
         if not hits:
             job.note(f"{path.name}: none of those words were found, so no new file was made.")
             continue
-        for word in words:   # they may also be in the title, notes and so on
-            doc.set_metadata({k: (v or "").replace(word, "") for k, v in doc.metadata.items()
-                              if k not in ("format", "encryption")})
+        doc.set_metadata({k: any_word.sub("", v) for k, v in details.items()})
         doc.del_xml_metadata()
         job.save(doc, job.out(path, " - redacted"), garbage=4)
         job.note(f"{path.name}: removed in {hits} places. Check the result before sharing it.")

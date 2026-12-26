@@ -242,6 +242,34 @@ class Security(ToolCase):
         self.assertNotIn("Fruit", doc.metadata["title"])
         self.assertIn("body text", doc[0].get_text())
 
+    def test_redact_finds_words_beside_the_page(self):
+        doc = pymupdf.open(self.report(pages=2))
+        page = doc[0]
+        page.insert_text((72, 800), "Banana at the bottom")
+        page.add_text_annot((300, 300), "Ask about banana")
+        page.add_highlight_annot(page.search_for("Important")).set_info(content="Banana")
+        page.insert_link({"kind": pymupdf.LINK_URI, "from": pymupdf.Rect(300, 500, 400, 520), "uri": "https://example.com/banana"})
+        for n, answer in enumerate(("Mr Banana", "Cherry")):
+            field = pymupdf.Widget()
+            field.field_name, field.field_type, field.field_value = f"f{n}", pymupdf.PDF_WIDGET_TYPE_TEXT, answer
+            field.rect = pymupdf.Rect(300, 600 + 40 * n, 400, 620 + 40 * n)
+            page.add_widget(field)
+        doc.set_toc([[1, "Banana", 1], [1, "Cherry", 2]])
+        doc.set_metadata({"title": "About Banana"})
+        doc.embfile_add("list.txt", b"-")
+        for p, turn in zip(doc, (90, 0)):
+            p.set_cropbox((0, 0, 595, 750))
+            p.set_rotation(turn)
+        doc.save(self.dir / "fruit.pdf")
+        doc = self.pdf("redact", self.dir / "fruit.pdf", words="banana")
+        self.assertEqual([p.rect.br for p in doc], [(750, 595), (595, 750)])
+        self.assertEqual([w.field_value for w in doc[0].widgets()], ["Cherry"])
+        self.assertEqual([k["uri"] for k in doc[0].get_links()], ["https://example.com/"])
+        self.assertEqual([title for _, title, _ in doc.get_toc()], ["\u2026", "Cherry"])
+        self.assertIn("not searched", self.job.notes[0])
+        everything = b"".join(doc.xref_object(x).encode() + (doc.xref_stream(x) or b"") for x in range(1, doc.xref_length()))
+        self.assertNotIn(b"banana", everything.lower())
+
     def test_clean(self):
         results = self.run_tool("clean", self.report())
         self.assertNotIn(b"Private", results[0].read_bytes())
