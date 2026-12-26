@@ -62,14 +62,16 @@ class EditText(unittest.TestCase):
         self.assertEqual([k["uri"] for k in page.get_links()], ["https://a.b"])
 
     def test_longer_text_shrinks_and_stays_off_neighbour(self):
-        def draw(p):
-            p.insert_text((72, 100), "Name")
-            p.insert_text((130, 100), "Value")
-        page, res = edit(make(draw), "Name", "Name of customer")
-        self.assertLess(res.scale, 1)
-        self.assertLess(find(page, "customer").bbox.x1, 130)
-        with self.assertRaises(te.EditError):
-            edit(make(draw), "Name", "Name " * 20)
+        for turn in (0, 90, 180, 270):   # as on pages that are stored lying on their side
+            with self.subTest(text=turn):
+                def draw(p):
+                    p.insert_text((300, 400), "Name", rotate=turn)
+                    p.insert_text(pymupdf.Point(58, 0) * pymupdf.Matrix(-turn) + (300, 400), "Value", rotate=turn)
+                page, res = edit(make(draw), "Name", "Name of customer")
+                self.assertTrue(0.5 < res.scale < 1)
+                self.assertLess(find(page, "customer").end, 58)
+                with self.assertRaises(te.EditError):
+                    edit(make(draw), "Name", "Name " * 20)
 
     def test_mixed_styles_keep_their_own(self):
         def draw(p):

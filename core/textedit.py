@@ -265,19 +265,25 @@ def match_letters(line, new):
 
 def room_for(page, line, lines):
     """How far the line may reach before it hits other text or the page margin."""
-    if line.dir[0] < 0.999:
+    dx, dy = line.dir
+    if max(abs(dx), abs(dy)) < 0.999:   # slanted
         return float("inf")
-    right = line.origin.x + line.end
-    beside = [o.bbox.x0 for o in lines if o is not line and o.bbox.x0 >= right - 1
-              and min(o.bbox.y1, line.bbox.y1) - max(o.bbox.y0, line.bbox.y0)
-              > 0.4 * min(o.bbox.height, line.bbox.height)]
+
+    def level(box):
+        """A box as it is when the page is held so that this line runs from left to right."""
+        return (box * pymupdf.Matrix(dx, -dy, dy, dx, 0, 0)).normalize()
+
+    sheet, own, boxes = level(page.rect * page.derotation_matrix), level(line.bbox), [level(o.bbox) for o in lines]
+    left = line.origin.x * dx + line.origin.y * dy
+    right = left + line.end
+    beside = [b.x0 for o, b in zip(lines, boxes) if o is not line and b.x0 >= right - 1
+              and min(b.y1, own.y1) - max(b.y0, own.y0) > 0.4 * min(b.height, own.height)]
     if beside:
         limit = min(beside) - 0.6 * line.chars[0].style.size
     else:
-        width = page.cropbox.width
-        margin = min(o.bbox.x0 for o in lines)
-        limit = min(max([width - margin] + [o.bbox.x1 for o in lines]), width - 5)
-    return max(limit, right) - line.origin.x
+        margin = min(b.x0 for b in boxes) - sheet.x0
+        limit = min(max([sheet.x1 - margin] + [b.x1 for b in boxes]), sheet.x1 - 5)
+    return max(limit, right) - left
 
 
 def replace_line(snapshot, page_no, line, new, password=""):
