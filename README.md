@@ -41,20 +41,20 @@ The command brings everything along, so there is nothing else to install: Python
 
 ### In the editor
 
-| Tool | Key | |
+| Tool | Key | Use it to |
 | --- | --- | --- |
 | **Select**, Hand | V, H | select text, move or delete notes and shapes, fill in forms, or drag the page around |
 | **Edit text** | X | click a line and change its words, right on the page |
 | **Add text**, Picture, Sign | T, I, S | place new text, a picture or your signature anywhere |
-| **Highlight**, Draw, Shapes, Note | L, D, B, N | also underline, strike out, boxes, circles, lines and arrows |
-| **Cover**, Redact | W, E | Cover paints an area white; Redact also deletes what is below it from the file |
+| **Highlight**, Draw, Shapes, Note | L, D, B, N | mark words, underline or strike them out, and add drawings, boxes, circles, arrows and notes |
+| **Cover**, Redact | W, E | paint an area white (Cover), or also delete what is below it from the file (Redact) |
 | **Crop**, Form | C, F | crop one page or all, add text fields and tick boxes |
 
 Find, undo, save and zoom have the usual keys, with ⌘ on a Mac and Ctrl on Linux. The app follows the light or dark mode of your computer.
 
 ### All tools
 
-| | |
+| For | Tools |
 | --- | --- |
 | **Organize** | merge, split, reorder, remove, extract and rotate pages, scan paper, start with an empty page |
 | **Optimize** | compress, recognize text in scans (OCR), repair, make gray, flatten, resize pages |
