@@ -19,17 +19,5 @@ MACOSX_DEPLOYMENT_TARGET=14.0 uv pip install --quiet --python-version 3.13 --onl
     --python-platform "$(lipo -archs "$RUN" | sed s/arm64/aarch64/)-apple-darwin" "$(grep -i '^pyside6-essentials' packaging/packages.txt)"
 cp "$WORK/qt/PySide6/QtTest.abi3.so" "$QT/"
 cp -R "$WORK/qt/PySide6/Qt/lib/QtTest.framework" "$QT/Qt/lib/"
-cp -R tests "$INSIDE/"
-cd "$INSIDE"
-export QT_QPA_PLATFORM=offscreen PYTHONWARNINGS=ignore
-for f in tests/test_*.py; do
-    n="$(basename "$f" .py)"
-    { "$RUN" -m unittest "tests.$n" > "$WORK/$n.log" 2>&1 && touch "$WORK/$n.ok"; } &
-done
-wait
-BAD=0
-for f in tests/test_*.py; do
-    n="$(basename "$f" .py)"
-    if [ -e "$WORK/$n.ok" ]; then echo "ok    $n: $(grep '^Ran' "$WORK/$n.log")"; else BAD=1; echo "FAIL  $n"; cat "$WORK/$n.log"; fi
-done
-exit $BAD
+cp -R tests run-tests "$INSIDE/"
+PYTHON="$RUN" "$INSIDE/run-tests"

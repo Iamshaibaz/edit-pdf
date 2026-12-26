@@ -1,0 +1,91 @@
+# Builds the Mac apps, installs the app with the one command on Linux and on Macs, runs all tests with it and opens it.
+name: Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: shellcheck install.sh run-tests packaging/*.sh
+      - name: Install it with the one command
+        run: EDIT_PDF_FROM="$PWD" bash < install.sh
+      - name: Run all tests with what was installed
+        run: |
+          cp -R tests run-tests ~/.local/lib/edit-pdf/
+          PYTHON=python/bin/python3.13 ~/.local/lib/edit-pdf/run-tests
+      - name: Open it, and see that it is still running after ten seconds
+        run: |
+          result=0
+          xvfb-run -a timeout 10 ~/.local/bin/edit-pdf || result=$?
+          test $result = 124
+      - name: Take it away again
+        run: |
+          bash -s -- --uninstall < install.sh
+          test ! -e ~/.local/bin/edit-pdf && test ! -e ~/.local/lib/edit-pdf
+
+  mac:
+    name: Mac with Intel
+    runs-on: macos-15-intel   # builds the app for Apple silicon as well: GitHub often has no such machine free
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet uv
+      - run: packaging/build-mac.sh arm64
+      - run: packaging/build-mac.sh x86_64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Mac
+          path: dist/*.dmg
+          if-no-files-found: error
+          retention-days: 14
+      - run: packaging/check-install.sh dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: Screen of the Mac with Intel
+          path: dist/*.png
+          if-no-files-found: ignore
+          retention-days: 14
+
+  apple-silicon:
+    name: Mac with Apple silicon
+    needs: mac
+    runs-on: macos-15   # cancelled if GitHub has none free for 15 minutes: run it again later
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet uv
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Mac
+          path: dist
+      - run: packaging/check-install.sh dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: Screen of the Mac with Apple silicon
+          path: dist/*.png
+          if-no-files-found: ignore
+          retention-days: 14
