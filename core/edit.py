@@ -1,5 +1,6 @@
 """Changes the editor makes to a page. All points are as seen on screen, in PDF units."""
 import re
+from collections import Counter
 from urllib.parse import quote
 
 import pymupdf
@@ -117,18 +118,70 @@ def drop_fields(page, gone):
     return len(fields)
 
 
+def notes(page):
+    """The notes and marks on a page, one by one. Deleting one also deletes its replies."""
+    for xref in [a.xref for a in page.annots()]:
+        if any(xref == left for left, *_ in page.annot_xrefs()):
+            yield page.load_annot(xref)
+
+
+def _letters(page, areas=None):
+    """The letters on a page, or those with their middle in one of these areas."""
+    return Counter(c["c"] for block in page.get_text("rawdict", flags=0)["blocks"] for line in block.get("lines", ())
+                   for span in line["spans"] for c in span["chars"]
+                   if c["c"].strip() and (areas is None or any((pymupdf.Point(c["bbox"][:2]) + pymupdf.Point(c["bbox"][2:])) / 2 in q for q in areas)))
+
+
+def remove_letters(page, areas, slim):
+    """Remove the letters in these areas and leave pictures and drawings alone.
+
+    A letter goes as soon as the box of its line is touched, and that box is taller than the letter.
+    A slimmer area is enough then, and spares the lines above and below."""
+    before, wanted = _letters(page), _letters(page, areas)
+    for tries in (map(slim, areas), areas):
+        for q in tries:
+            page.add_redact_annot(q, fill=False)
+        page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
+        if wanted <= before - _letters(page):   # some fonts give a wrong box for their lines
+            break
+
+
+def _only_behind(page, area):
+    """Whether all drawings that stick out of an area just pass through it, as backgrounds, frames and table lines do.
+
+    Signatures, bars and drawn letters bend or end inside it."""
+    if page.parent.get_ocgs():   # what a hidden layer holds is not in the list
+        return False
+    for d in page.get_drawings():
+        pad = max((d.get("width") or 0) / 2, 0.1)
+        edge = (-pad, -pad, pad, pad)
+        if area.contains(d["rect"] + edge):
+            continue
+        for kind, *points in (item[:5] for item in d["items"]):
+            box = points[0] if kind == "re" else points[0].rect if kind == "qu" else pymupdf.Rect(
+                min(p.x for p in points), min(p.y for p in points), max(p.x for p in points), max(p.y for p in points))
+            box = pymupdf.Rect(box) + edge
+            through = kind != "c" and (box.x0 <= area.x0 and box.x1 >= area.x1 or box.y0 <= area.y0 and box.y1 >= area.y1)
+            if box.intersects(area) and not through:
+                return False
+    return True
+
+
 def redact(page, rect, fill=(0, 0, 0)):
     """Remove everything in an area: words, pictures, drawings and form answers."""
     upright(page)
     rect = pymupdf.Rect(rect)
     drop_fields(page, lambda w: w.rect.intersects(rect))
-    for annot in list(page.annots()):   # notes and marks there would still show what was below
+    for annot in notes(page):   # they would still show what was below
         if annot.rect.intersects(rect):
             page.delete_annot(annot)
     before = spoken.words_on(page)
+    less = min(2, rect.height * 0.15)
+    remove_letters(page, [rect.quad], lambda q: (q.rect + (0, less, 0, -less)).quad)
     page.add_redact_annot(rect, fill=fill)
-    page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_PIXELS,
-                          graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_TOUCHED)
+    page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_PIXELS, text=pymupdf.PDF_REDACT_TEXT_NONE,
+                          graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED if _only_behind(page, rect)
+                          else pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_TOUCHED)
     gone = before - spoken.words_on(page)
     spoken.forget(page, gone)
     spoken.forget_tags(page.parent, gone, page)

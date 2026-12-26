@@ -107,6 +107,25 @@ class EditPage(ToolCase):
         self.assertIn("with the word", page.get_text())
         self.assertEqual(page.get_pixmap().pixel(int(r.x0 + r.width / 2), int(r.y0 + r.height / 2)), (0, 0, 0))
 
+    def test_redact_spares_what_is_around(self):
+        doc = pymupdf.open()
+        page = doc.new_page()
+        for n, line in enumerate(("Bill to: Northwind", "Contact: Alice Example", "To pay: 14,250.00")):
+            page.insert_text((72, 200 + 12 * n), line, fontsize=10)
+        asked = page.add_text_annot((120, 200), "Is it Alice?")
+        for reply in (page.add_text_annot((120, 200), "Yes, Alice"), page.add_text_annot((300, 400), "Thanks")):
+            doc.xref_set_key(reply.xref, "IRT", f"{asked.xref} 0 R")   # these go together with the first
+        edit.redact(page, (110, 203, 180, 215))
+        self.assertEqual(list(page.annots()), [])
+        self.assertEqual(page.get_text().split(), "Bill to: Northwind Contact: To pay: 14,250.00".split())
+        for signed in (True, False):   # nothing of what was drawn stays below; a background does
+            page = doc.new_page()
+            page.draw_rect(page.rect, color=None, fill=(0.9, 0.9, 1))
+            if signed:
+                page.draw_bezier((100, 212), (140, 180), (160, 240), (190, 212))
+            edit.redact(page, (110, 203, 180, 215))
+            self.assertEqual(len(page.get_drawings()), 1 if signed else 2)
+
     def test_redact_and_edit_leave_no_second_copy(self):
         """Form answers and the hidden copies of words, for reading aloud, are kept apart from the page."""
         def paper():

@@ -279,6 +279,18 @@ class Security(ToolCase):
         doc = self.pdf("redact", self.dir / "ticks.pdf", words="banana\nyes\noff")   # as an empty and a ticked box say
         self.assertEqual([edit.ticked(doc, w.xref) for w in doc[0].widgets()], [True, False])
 
+    def test_redact_spares_the_lines_around(self):
+        doc = pymupdf.open()
+        page = doc.new_page()
+        for n, line in enumerate(("Bill to: Northwind", "Contact: Alice Example", "To pay: 14,250.00")):
+            page.insert_text((72, 200 + 12 * n), line, fontsize=10)
+        stamp = page.add_freetext_annot((300, 100, 400, 120), "Alice")
+        doc.xref_set_key(page.add_text_annot((300, 100), "Alice?").xref, "IRT", f"{stamp.xref} 0 R")   # a reply, which goes with it
+        doc.save(self.dir / "invoice.pdf")
+        page = self.pdf("redact", self.dir / "invoice.pdf", words="alice example\nalice")[0]
+        self.assertEqual(page.get_text().split(), "Bill to: Northwind Contact: To pay: 14,250.00".split())
+        self.assertEqual(list(page.annots()), [])
+
     def test_clean(self):
         results = self.run_tool("clean", self.report())
         self.assertNotIn(b"Private", results[0].read_bytes())

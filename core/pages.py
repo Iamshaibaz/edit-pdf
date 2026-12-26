@@ -473,7 +473,7 @@ def redact(job):
                 if any_word.search(link.get("uri") or ""):
                     page.delete_link(link)
                     hits += 1
-            for note in list(page.annots()):
+            for note in edit.notes(page):
                 said = {"Contents": note.info["content"], "T": note.info["title"], "Subj": note.info["subject"]}
                 kind, rich = doc.xref_get_key(note.xref, "RC")   # the same words with their looks
                 rich = rich if kind == "string" else ""
@@ -486,10 +486,11 @@ def redact(job):
                     doc.xref_set_key(note.xref, "RC", "null")
                     hits += 1
             before = spoken.words_on(page)
-            for q in found:
-                page.add_redact_annot(q, fill=fill)
             if found:
-                page.apply_redactions()
+                edit.remove_letters(page, found, _middle)
+                for q in found:
+                    page.add_redact_annot(q, fill=fill)
+                page.apply_redactions(text=pymupdf.PDF_REDACT_TEXT_NONE)
             spoken.forget(page, {*words, *(before - spoken.words_on(page))})
             pictures += not page.get_text().strip() and bool(page.get_images())
             doc.xref_set_key(page.xref, "CropBox", crop)
@@ -512,6 +513,12 @@ def redact(job):
         doc.del_xml_metadata()
         job.save(doc, job.out(path, " - redacted"), garbage=4)
         job.note(f"{path.name}: removed in {hits} places. Check the result before sharing it.")
+
+
+def _middle(q):
+    """The middle fifth of a found word, along its line."""
+    a, b = q.ll - q.ul, q.lr - q.ur
+    return pymupdf.Quad(q.ul + a * 0.4, q.ur + b * 0.4, q.ul + a * 0.6, q.ur + b * 0.6)
 
 
 def clean(job):
