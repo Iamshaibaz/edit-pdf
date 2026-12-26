@@ -355,10 +355,13 @@ class Ai(ToolCase):
 
     def test_half_an_answer_is_not_taken_for_a_whole_one(self):
         too_long = b'data: {"choices": [{"delta": {}, "finish_reason": "length"}]}\n\ndata: [DONE]\n\n'
-        for FakeModel.end, why in ((b"", "connection to the AI model was lost"), (too_long, "length limit")):
+        for FakeModel.end, why in ((b"", "connection to the AI model was lost"), (b'data: {"cho', "connection to the AI model was lost"), (too_long, "length limit")):
             self.assertRegex(ai.answer(["about fruit"], [], "What?", self.url), f"^It is about fruit.*\n\n.*{why}, so the answer stops here")
             with self.assertRaisesRegex(ToolError, why):
                 self.run_tool("translate", self.report(pages=1), server=self.url)
+        said = ai.summary(["x " * 9000], self.url)   # half of the notes went missing before the answer began
+        self.assertNotIn("stops here", FakeModel.asked[-1]["messages"][1]["content"])
+        self.assertIn("parts of it may be missing", said)
 
     def test_never_goes_through_a_proxy(self):
         urllib.request.install_opener(None)   # or it would remember that there was none

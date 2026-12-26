@@ -21,6 +21,7 @@ DEFAULT = "http://localhost:1234"
 _open = urllib.request.build_opener(urllib.request.ProxyHandler({})).open   # a proxy would read the PDF's text
 LANGUAGES = ["English", "Hindi", "Telugu", "Tamil", "Kannada", "Malayalam", "Marathi", "Bengali", "Urdu", "Arabic",
              "Spanish", "French", "German", "Italian", "Portuguese", "Russian", "Chinese", "Japanese", "Korean"]
+STOPS = ", so the answer stops here.*"
 
 
 class NoModel(ToolError):
@@ -45,7 +46,7 @@ def loaded_model(server=DEFAULT):
                 raise NoModel("LM Studio is running, but no model is loaded. Load one there, then try again.")
         except (urllib.error.HTTPError, KeyError):
             try:   # Ollama lists everything it has in /v1/models, and asking for one of those would load it
-                models = [{"id": m["model"]} for m in _get(server + "/api/ps")["models"]]
+                models = [{"id": m["model"]} for m in _get(server + "/api/ps")["models"] or []]
             except (urllib.error.HTTPError, KeyError):
                 models = _get(server + "/v1/models")["data"]
             else:
@@ -86,14 +87,14 @@ def ask(messages, server=DEFAULT, model=None, on_text=None, stop=lambda: False, 
         why = ex.read().decode(errors="replace")
         raise ToolError("The text is too long for the loaded model." if "context" in why.lower()
                         else "The AI model could not answer.") from None
-    except (OSError, http.client.HTTPException):
+    except (OSError, http.client.HTTPException, ValueError):   # the last also when it breaks off in the middle of a line
         end = None
     if end and end != "length":
         return visible(text)
     why = "The AI model reached its length limit" if end else "The connection to the AI model was lost"
     if whole or not visible(text):
         raise CutShort(f"{why}. Load it with a longer context, then try again.") if end else ToolError(f"{why}.")
-    return f"{visible(text)}\n\n*{why}, so the answer stops here.*"
+    return f"{visible(text)}\n\n*{why}{STOPS}"
 
 
 def visible(text):
@@ -126,10 +127,19 @@ def summary(pages, server=DEFAULT, on_text=None, on_step=None, stop=lambda: Fals
     if not parts:
         raise ToolError("This PDF has no readable text. If it is a scan, run OCR PDF first.")
 
+    missing = "\n\n*This document was too much for the model, so parts of it may be missing here.*"
+    cut = ""
+
     def short(text, ask_for, show=None):
         return ask([{"role": "system", "content": RULES},
                     {"role": "user", "content": f"<pdf>\n{text}\n</pdf>\n\n{ask_for}"}], server, model, show, stop)
-    cut = ""
+
+    def note(text, ask_for):
+        nonlocal cut
+        said = short(text, ask_for)
+        if said.endswith(STOPS):   # among the notes nobody would see that
+            said, cut = said.rpartition("\n\n")[0], missing
+        return said
     if len(parts) > 1:
         notes = []
         for n, part in enumerate(parts, 1):
@@ -137,8 +147,8 @@ def summary(pages, server=DEFAULT, on_text=None, on_step=None, stop=lambda: Fals
                 return ""
             if on_step:
                 on_step(f"Reading part {n} of {len(parts)}")
-            notes.append(short(part, "List the key facts, names, dates, amounts and decisions in this part, "
-                                     "with page numbers. Be brief."))
+            notes.append(note(part, "List the key facts, names, dates, amounts and decisions in this part, "
+                                    "with page numbers. Be brief."))
         text = "\n\n".join(notes)
         while len(text) > 12000:   # shortened in rounds, so the last pages count as much as the first
             if on_step:
@@ -147,14 +157,14 @@ def summary(pages, server=DEFAULT, on_text=None, on_step=None, stop=lambda: Fals
             for n in range(0, len(text), 12000):
                 if stop():
                     return ""
-                notes.append(short(text[n:n + 12000], "Shorten these notes to the most important facts, names, dates, "
-                                                      "amounts and decisions. Keep the page numbers."))
+                notes.append(note(text[n:n + 12000], "Shorten these notes to the most important facts, names, dates, "
+                                                     "amounts and decisions. Keep the page numbers."))
             before, text = text, "\n\n".join(notes)
             if len(text) > 0.9 * len(before):
                 break
         parts = [text[:24000]]
         if len(text) > 24000:
-            cut = "\n\n*The notes on this document were too long for the model, so its last pages may be missing here.*"
+            cut = missing
     return short(parts[0], "Summarise this document: first two or three sentences on what it is, then the key points "
                            "as a list with page numbers, then anything the reader must do or any deadline.", on_text) + cut
 
