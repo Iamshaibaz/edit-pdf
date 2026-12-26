@@ -92,7 +92,7 @@ class PdfFile:
         """Call before every change. Returns the PDF as it is now, as bytes."""
         data = self.snapshot()
         self._undo.append((data, self._state, page))
-        self._redo.clear()
+        self._ahead, self._redo = self._redo, []   # cancel() brings it back
         while len(self._undo) > 1 and (len(self._undo) > MAX_STEPS or
                                        sum(len(u[0]) for u in self._undo) > MAX_UNDO_BYTES):
             del self._undo[0]
@@ -103,6 +103,7 @@ class PdfFile:
     def cancel(self):
         """Take back the last begin(), when the change failed."""
         data, self._state, _ = self._undo.pop()
+        self._redo = self._ahead
         self.doc = self.load(data)
 
     def _step(self, source, target, page):

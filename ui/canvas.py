@@ -431,11 +431,14 @@ class Canvas(QGraphicsView):
         self.viewport().setCursor(shape)
 
     def finish(self, keep=True):
-        """Settle whatever is still open: typing, or a picture not yet placed."""
+        """Settle whatever is still open: typing, or a picture not yet placed.
+
+        False means that a changed line was refused and is open again, to be put right."""
         if self.box:
             self._box_done(keep)
         if self.placer:
             self._place_done(keep)
+        return not self.box
 
     def clear_selection(self):
         self.words, self.annot, self.start, self.path = [], None, None, []
@@ -454,9 +457,9 @@ class Canvas(QGraphicsView):
         self.overlay.setPen(p if pen else Qt.NoPen)
 
     def mousePressEvent(self, e):
-        self.setFocus()
-        if self.settled and self.tool in ("text", "note"):
+        if self.settled and (self.box or self.tool in ("text", "note")):
             return
+        self.setFocus()
         if self.placer:
             if self.placer.contains(self.placer.mapFromScene(self.mapToScene(e.position().toPoint()))) \
                     or self.placer.corner_at(self.mapToScene(e.position().toPoint())) is not None:
@@ -811,21 +814,25 @@ class Canvas(QGraphicsView):
             if not self.page_lines(n):
                 self.said.emit("This page is a picture of text. Run OCR PDF or use Add text.", "ocr")
             return
-        style = max({c.style for c in line.chars}, key=lambda s: sum(c.style == s for c in line.chars))
-        name = style.font.split("+")[-1]
-        family = next((f for f in (textedit.family_of(name), textedit.generic_of(style)) if f in _families()), "")
-        old = line.text
-
-        def keep(text):
-            if text != old:
-                self.replace.emit(n, line, text)
-        box = LineBox(self.viewport())
-        box.setText(old)
-        self._open_box(box, n, (line.bbox * page.rotation_matrix).normalize(), style.size, f"#{style.color:06x}", keep, family,
-                       bool(style.flags & 16) or "bold" in name.lower(), bool(style.flags & 2), back=self._paper(n, line))
+        box = self.open_line(n, line, line.text)
         r = self.mapFromScene(self.on_scene(n, self.box_rect)).boundingRect()
         box.setCursorPosition(box.cursorPositionAt(box.mapFrom(self.viewport(), self.mapFromScene(
             self.items_[n].pos() + QPointF(p.x, p.y))))) if r.height() < r.width() * 3 else None
+
+    def open_line(self, n, line, text):
+        """Type over a line, starting with `text`: its own words, or the changed ones that were refused."""
+        style = max({c.style for c in line.chars}, key=lambda s: sum(c.style == s for c in line.chars))
+        name = style.font.split("+")[-1]
+        family = next((f for f in (textedit.family_of(name), textedit.generic_of(style)) if f in _families()), "")
+
+        def keep(new):
+            if new != line.text:
+                self.replace.emit(n, line, new)
+        box = LineBox(self.viewport())
+        box.setText(text)
+        self._open_box(box, n, (line.bbox * self.doc[n].rotation_matrix).normalize(), style.size, f"#{style.color:06x}", keep, family,
+                       bool(style.flags & 16) or "bold" in name.lower(), bool(style.flags & 2), back=self._paper(n, line))
+        return box
 
     def _paper(self, n, line):
         """The colour behind a line, so white text on a dark band stays readable while typing."""

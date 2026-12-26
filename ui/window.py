@@ -87,7 +87,6 @@ class Window(QMainWindow):
 
     def go_home(self):
         """Back to the tools; the open file stays open and is offered again under Recent."""
-        self.editor.canvas.finish()
         if self.leave_file():
             self.editor.file = None
             self.show_recent()
@@ -117,7 +116,8 @@ class Window(QMainWindow):
     # ---- opening ----
     def leave_file(self):
         """Ask about unsaved changes. False means stay."""
-        self.editor.canvas.finish()
+        if not self.editor.canvas.finish():
+            return False
         f = self.editor.file
         if not f or not f.dirty or not f.can_undo and not f.path:
             return True

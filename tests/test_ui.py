@@ -142,6 +142,42 @@ class Ui(ToolCase):
         self.e.save()
         self.assertIn("Half typed", pymupdf.open(self.path)[0].get_text())
 
+    def test_refused_line_stays_open(self):
+        self.open()
+        self.e.rotate(90)
+        self.e.undo()
+        self.e.set_tool("edit")
+        self.click(0, *self.spot("Item"))
+        long = "Item " * 30
+        self.c.box.setText(long)
+        self.key(Qt.Key_Return)
+        self.assertIn("too long", self.w.toast.text.text())
+        self.assertTrue(self.e.file.can_redo)
+        for leave in (self.e.save, self.e.undo, self.e.redo, self.e.delete_pages, self.e.extract, self.w.go_home, lambda: self.click(0, 450, 700)):
+            with mock.patch.object(QFileDialog, "getSaveFileName", lambda *a: self.fail("asked where to save")):
+                leave()
+            self.assertEqual(self.c.box and self.c.box.text(), long)
+        self.assertEqual((len(self.doc()), self.doc()[0].rotation, self.w.stack.currentWidget()), (3, 0, self.e))
+        self.key(Qt.Key_Escape)
+        self.assertIsNone(self.c.box)
+        self.assertIn("Item", self.doc()[0].get_text())
+
+    def test_page_buttons_settle_what_is_open(self):
+        self.open(4)
+        photo = self.dir / "p.png"
+        photo.write_bytes(picture())
+        self.e.set_tool("text")
+        self.click(1, 300, 500)
+        QTest.keyClicks(self.c.box, "Typed")
+        self.e.duplicate()
+        self.assertEqual(["Typed" in p.get_text() for p in self.doc()], [False, True, True, False, False])
+        with mock.patch.object(QFileDialog, "getOpenFileName", lambda *a: (str(photo), "")):
+            self.e.set_tool("image")
+        self.click(1, 300, 600)
+        self.e.grid.choose([1])
+        self.e.delete_pages()
+        self.assertEqual([len(p.get_image_info()) for p in self.doc()], [1, 1, 1, 1])
+
     def test_add_text_shapes_and_marks(self):
         self.open()
         self.e.set_tool("text")

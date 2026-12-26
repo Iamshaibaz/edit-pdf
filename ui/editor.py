@@ -290,6 +290,8 @@ class Editor(QWidget):
     # ---- changing ----
     def change(self, work, touched=None, message=""):
         """Run work(document) as one undo step; if it fails, nothing changes."""
+        if not self.canvas.finish():   # words still being typed belong to the page as it is now
+            return False
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             self.file.begin(self.canvas.current)
@@ -321,7 +323,9 @@ class Editor(QWidget):
         except Exception as ex:
             self.file.cancel()
             self.show_doc([n])
-            self.said.emit(str(ex) if isinstance(ex, textedit.EditError) else f"This text could not be edited: {ex}", "close")
+            why = str(ex) if isinstance(ex, textedit.EditError) else f"This text could not be edited: {ex}."
+            self.said.emit(f"{why.removesuffix('.')}. Esc brings the old text back.", "close")
+            self.canvas.open_line(n, line, text)
             return
         finally:
             QApplication.restoreOverrideCursor()
@@ -341,7 +345,8 @@ class Editor(QWidget):
         self._back(self.file.redo)
 
     def _back(self, step):
-        self.canvas.finish()
+        if not self.canvas.finish():
+            return
         page = step(self.canvas.current)
         if page is not None:
             self.show_doc()
@@ -350,11 +355,13 @@ class Editor(QWidget):
 
     # ---- saving ----
     def save(self):
-        self.canvas.finish()
+        if not self.canvas.finish():
+            return False
         return self.save_to(self.file.path) if self.file.path else self.save_as()
 
     def save_as(self):
-        self.canvas.finish()
+        if not self.canvas.finish():
+            return False
         start = self.file.path or Path(QSettings().value("folder", str(Path.home()))) / "Untitled.pdf"
         path, _ = QFileDialog.getSaveFileName(self, "Save PDF", str(start), "PDF (*.pdf)")
         return bool(path) and self.save_to(Path(path if path.lower().endswith(".pdf") else path + ".pdf"))
@@ -577,6 +584,8 @@ class Editor(QWidget):
         self.change(copy)
 
     def extract(self):
+        if not self.canvas.finish():
+            return
         pages = self.grid.pages()
         stem = (self.file.path or Path("Untitled.pdf")).stem
         start = (self.file.path.parent if self.file.path else Path.home()) / f"{stem} - pages.pdf"
