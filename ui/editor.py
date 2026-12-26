@@ -97,7 +97,7 @@ class Editor(QWidget):
         self.canvas = Canvas()
         middle.addWidget(self.canvas, 1)
         self.assistant = Assistant()
-        self.assistant.get_pages = lambda: [p.get_text(sort=True) for p in self.file.doc]
+        self.assistant.get_pages, self.texts = self._texts, (None, [])
         self.assistant.closed.connect(lambda: self.show_assistant(False))
         self.assistant.hide()
         middle.addWidget(self.assistant)
@@ -267,6 +267,7 @@ class Editor(QWidget):
     def show_doc(self, touched=None):
         doc = self.file.doc
         self.canvas.set_doc(doc, touched)
+        self.found.setText("")
         self.grid.set_doc(doc, touched)
         self.number.setMaximum(len(doc))
         self.total.setText(f"of {len(doc)}")
@@ -723,6 +724,16 @@ class Editor(QWidget):
         self.found.setText("")
         self.canvas.search("")
         self.canvas.setFocus()
+
+    def _texts(self):
+        """The words of every page. Reading a long file takes seconds, so they are kept until it changes."""
+        if self.texts[0] != self.canvas.version:
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                self.texts = self.canvas.version, [p.get_text(sort=True) for p in self.file.doc]
+            finally:
+                QApplication.restoreOverrideCursor()
+        return self.texts[1]
 
     def show_assistant(self, on):
         self.assistant.setVisible(on)

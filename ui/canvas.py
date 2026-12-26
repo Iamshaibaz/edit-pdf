@@ -228,6 +228,8 @@ class Canvas(QGraphicsView):
         self.version += 1
         self.lines.clear()
         self.clear_selection()
+        self.hits, self.hit = [], -1   # the words found may be elsewhere now
+        self.found.setPath(QPainterPath())
         while len(self.items_) > len(doc):
             self.scene().removeItem(self.items_.pop())
         while len(self.items_) < len(doc):

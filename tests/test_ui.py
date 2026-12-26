@@ -235,6 +235,12 @@ class Ui(ToolCase):
         self.key(Qt.Key_Return)
         self.settle()
         self.assertEqual((self.e.found.text(), self.c.current), ("2 of 3", 1))
+        self.assertFalse(self.c.found.path().isEmpty())
+        self.e.rotate(90)
+        self.assertEqual((self.e.found.text(), self.c.found.path().isEmpty()), ("", True))
+        self.e.find_text.setFocus()
+        self.key(Qt.Key_Return)
+        self.assertIn("of 3", self.e.found.text())
         self.key(Qt.Key_Escape)
         self.assertTrue(self.e.findbar.isHidden())
 
@@ -632,12 +638,6 @@ class Ui(ToolCase):
         self.w.take_files(["a.pdf", "a.pdf"])
         self.assertEqual(self.w.tools.files, [self.e.file.path])
 
-    # ---- tools ----
-    def test_every_tool_screen_opens(self):
-        with mock.patch("core.to_pdf.scanners", lambda: [("x", "Test scanner")]), mock.patch("ui.window.program", lambda name: name):
-            for t in (t for t in TOOLS if t.run):
-                self.w.open_tool(t.id)
-                self.assertEqual(set(self.w.tools.values()), {o.key for o in t.options}, t.id)
     def drop(self, widget, *paths):
         """Let go of files over a widget: the first one below the mouse that takes files gets them."""
         data = QMimeData()
@@ -664,6 +664,12 @@ class Ui(ToolCase):
         self.assertEqual((t.files, t.list.count()), ([two, self.path], 2))
         self.assertIn("one.pdf is not there", self.w.toast.text.text())
 
+    # ---- tools ----
+    def test_every_tool_screen_opens(self):
+        with mock.patch("core.to_pdf.scanners", lambda: [("x", "Test scanner")]), mock.patch("ui.window.program", lambda name: name):
+            for t in (t for t in TOOLS if t.run):
+                self.w.open_tool(t.id)
+                self.assertEqual(set(self.w.tools.values()), {o.key for o in t.options}, t.id)
                 self.assertEqual(self.w.tools.go.isEnabled(), not t.files, t.id)
 
     def test_run_a_tool(self):
@@ -761,6 +767,9 @@ class Ui(ToolCase):
             a.ask()
             wait(lambda: a.stop_ is None)
         self.assertEqual(a.reply.text(), "3 pages, How long?")
+        self.assertIs(a.get_pages(), a.get_pages())   # read once
+        self.e.delete_pages()
+        self.assertEqual(len(a.get_pages()), 2)
         with mock.patch("ui.assistant.Assistant.server", lambda _: "http://127.0.0.1:9"):
             a.summarize()
             wait(lambda: a.stop_ is None)
