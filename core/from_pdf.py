@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pymupdf
 
-from .flow import BULLET, Para, Picture, Table, mark_headings, plain_text, read_page, table_rows
+from .flow import BULLET, Para, Picture, Table, mark_headings, plain_text, read_blocks, read_page, table_rows
 from .job import ToolError, page_list
 from .pages import ghostscript
 from .system import MAC
@@ -185,6 +185,7 @@ def to_word(job):
 def to_powerpoint(job):
     import pptx
     from pptx.dml.color import RGBColor
+    from pptx.oxml.ns import qn
     from pptx.util import Pt
 
     for path, doc in job.each_pdf():
@@ -192,13 +193,13 @@ def to_powerpoint(job):
         first = doc[0].rect
         deck.slide_width, deck.slide_height = Pt(first.width), Pt(first.height)
         plain = job.open(path)
+        plain.bake()   # form answers become part of the page, so their words can be taken off it too
         for page in doc:
             job.progress(page.number / len(doc), f"Slide {page.number + 1} of {len(doc)}")
             upright(page)
             scale = min(first.width / page.rect.width, first.height / page.rect.height)
             slide = deck.slides.add_slide(deck.slide_layouts[6])
-            blocks = [b for b in page.get_text("dict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE
-                                               | pymupdf.TEXT_MEDIABOX_CLIP)["blocks"] if b["type"] == 0]
+            blocks = read_blocks(page)
             back = plain[page.number]   # everything but the text becomes the backdrop
             upright(back)
             if blocks:
@@ -213,7 +214,13 @@ def to_powerpoint(job):
                     if not "".join(s["text"] for s in line["spans"]).strip():
                         continue
                     x0, y0, x1, y1 = (v * scale for v in line["bbox"])
-                    frame = slide.shapes.add_textbox(Pt(x0), Pt(y0), Pt(x1 - x0 + 6), Pt(y1 - y0)).text_frame
+                    turn = {(0, 1): 90, (0, -1): 270}.get(tuple(round(v) for v in line["dir"]), 0)
+                    if turn:   # a slide wants the box as it was before it was turned about its middle
+                        x, y = (x0 + x1) / 2 - 3, (y0 + y1) / 2 + (3 if turn == 90 else -3)
+                        half, high = (y1 - y0) / 2, (x1 - x0) / 2
+                        x0, y0, x1, y1 = x - half, y - high, x + half, y + high
+                    shape = slide.shapes.add_textbox(Pt(x0), Pt(y0), Pt(x1 - x0 + 6), Pt(y1 - y0))
+                    shape.rotation, frame = turn, shape.text_frame
                     frame.margin_left = frame.margin_right = frame.margin_top = frame.margin_bottom = 0
                     frame.word_wrap = False
                     for s in line["spans"]:
@@ -222,6 +229,9 @@ def to_powerpoint(job):
                         run.font.size = Pt(max(1, round(s["size"] * scale, 1)))
                         run.font.bold, run.font.italic = bool(s["flags"] & 16), bool(s["flags"] & 2)
                         run.font.color.rgb = RGBColor(*(s["color"] >> k & 255 for k in (16, 8, 0)))
+                        if not s["alpha"]:   # words that OCR laid over a scan can be searched, but aren't seen twice
+                            shade = run._r.find(".//" + qn("a:srgbClr"))
+                            shade.append(shade.makeelement(qn("a:alpha"), {"val": "0"}))
         out = io.BytesIO()
         deck.save(out)
         job.write(job.out(path, "", ".pptx"), out.getvalue())

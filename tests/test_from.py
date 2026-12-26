@@ -178,6 +178,24 @@ class FromPdf(ToolCase):
         p.insert_image((72, 100, 222, 200), stream=photo)
         self.assertEqual(len(docx.Document(next(self.convert(doc, "pdf-word"))).inline_shapes), 1)
 
+    def test_slides_show_words_once(self):
+        import pptx
+        doc = pymupdf.open()
+        p = doc.new_page()
+        p.insert_text((72, 100), "Read by OCR", render_mode=3)
+        p.insert_text((60, 400), "Visitors per month", rotate=90)
+        field = pymupdf.Widget()
+        field.field_type, field.field_name, field.rect = pymupdf.PDF_WIDGET_TYPE_TEXT, "name", pymupdf.Rect(200, 200, 400, 230)
+        field.field_value = "Ann Example"
+        p.add_widget(field)
+        shapes = {s.text_frame.text if s.has_text_frame else "": s
+                  for s in pptx.Presentation(next(self.convert(doc, "pdf-ppt"))).slides[0].shapes}
+        self.assertEqual(set(shapes) - {""}, {"Read by OCR", "Visitors per month", "Ann Example"})
+        self.assertEqual([s._element.xml.count('<a:alpha val="0"/>') for t, s in sorted(shapes.items()) if t], [0, 1, 0])
+        label = shapes["Visitors per month"]
+        self.assertEqual((label.rotation, label.width > label.height), (270, True))
+        self.assertNotIn("", shapes)   # nothing is left for the backdrop
+
     def test_images(self):
         path = self.report()
         for kind in ("jpg", "png", "webp", "bmp", "gif"):
