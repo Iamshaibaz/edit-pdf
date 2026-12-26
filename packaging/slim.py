@@ -4,7 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-MODULES = ("QtCore", "QtGui", "QtWidgets", "QtSvg", "QtNetwork", "QtPrintSupport", "QtWebChannel", "QtWebEngineCore")
+MODULES = ("QtCore", "QtGui", "QtWidgets", "QtSvg", "QtNetwork", "QtPrintSupport", "QtWebChannel", "QtWebEngineCore", "QtWebEngineWidgets")
 PLUGINS = ("platforms/libqcocoa", "platforms/libqoffscreen", "iconengines/libqsvgicon", "tls/libqsecuretransportbackend",
            *(f"imageformats/libq{kind}" for kind in ("gif", "icns", "ico", "jpeg", "svg", "tiff", "webp", "macheif", "macjp2")))
 contents = Path(sys.argv[1])

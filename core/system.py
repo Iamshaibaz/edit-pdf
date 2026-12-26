@@ -50,6 +50,14 @@ def copy_tags(old, new):
         os.utime(new)
 
 
+def user_folder(name):
+    """The "Download" or "Documents" folder of this person, whatever it is called on their computer."""
+    from PySide6.QtCore import QStandardPaths
+    folder = Path(QStandardPaths.writableLocation(getattr(QStandardPaths, name + "Location")))
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
 def keys(text):
     """Shortcuts the way people here write them: "Ctrl+Shift+S" is "\u21e7\u2318S" on a Mac."""
     if not MAC:

@@ -220,6 +220,21 @@ hello
         self.assertIn("from script", text)
         with self.assertRaisesRegex(ToolError, "Check the address"):
             self.run_tool("web-pdf", address="http://127.0.0.1:9/none")
+        with self.assertRaisesRegex(ToolError, "not an address is not a web address"):
+            self.run_tool("web-pdf", address="not an address")
+
+    def test_web_page_as_in_a_window(self):
+        shop = b"""<title>Shop</title><p id=size></p><p id=drawn></p><div style="height:3000px"></div><p id=late>not there yet</p><script>
+            size.textContent = innerWidth + ' wide'; requestAnimationFrame(() => drawn.textContent = 'chart drawn')
+            new IntersectionObserver(seen => { if (seen[0].isIntersecting) late.textContent = 'seen on scrolling' }).observe(late)</script>"""
+        url = self.serve({"/": ("text/html", b"<meta http-equiv=refresh content='0;url=/shop'>"), "/shop": ("text/html", shop),
+                          "/bill.pdf": ("application/pdf", self.report(pages=1).read_bytes())})
+        page, bill = self.run_tool("web-pdf", address=f"{url.replace('http', 'HTTP')}/\n{url}/bill.pdf")
+        text = "".join(p.get_text() for p in pymupdf.open(page))
+        for want in "1000 wide", "chart drawn", "seen on scrolling":
+            self.assertIn(want, text)
+        self.assertEqual(bill.name, "Fruit report.pdf")
+        self.assertEqual(bill.read_bytes(), (self.dir / "report.pdf").read_bytes())
 
     def test_html_file_reads_no_other_files_and_calls_nobody(self):
         url = self.serve({})

@@ -20,7 +20,7 @@ import pymupdf
 
 from .document import NeedPassword, open_pdf
 from .job import ToolError, is_pdf
-from .system import cache_folder, libreoffice, program
+from .system import cache_folder, libreoffice, program, user_folder
 
 IMAGES = {"jpg", "jpeg", "jfif", "png", "webp", "gif", "bmp", "tif", "tiff", "heic", "heif", "avif", "ico"}
 BOOKS = {"epub", "mobi", "fb2", "cbz", "xps", "oxps", "svg"}
@@ -244,11 +244,16 @@ def text_html(job, path):
 def web_pdf(job, address, landscape=False):
     """Print a web page the way a browser would."""
     out = job.temp / f"web{len(list(job.temp.glob('web*')))}.pdf"
-    done = subprocess.run([sys.executable, "-m", "core.webpage", address, str(out), "landscape" if landscape else ""],
-                          cwd=Path(__file__).parent.parent, capture_output=True, text=True, timeout=120)
-    if done.returncode or not out.exists():
+    try:
+        code = subprocess.run([sys.executable, "-m", "core.webpage", address, str(out), "landscape" if landscape else ""],
+                              cwd=Path(__file__).parent.parent, capture_output=True, timeout=120).returncode
+    except subprocess.TimeoutExpired:
+        code = None
+    if code not in (0, 6) or not out.exists() or not is_pdf(out):
         raise ToolError(f"The page {address} could not be loaded."
-                        + (" Check the address and your internet." if done.returncode == 3 else ""))
+                        + (" Check the address and your internet." if code == 3 else ""))
+    if code == 6:
+        job.note(f"The page {address} never finished loading, so parts of it may be missing.")
     return out
 
 
@@ -385,16 +390,23 @@ def web_to_pdf(job):
     addresses = [a.strip() for a in job["address"].split("\n") if a.strip()]
     if not addresses and not job.files:
         raise ToolError("Write a web address, or add an HTML file.")
-    home = job.folder or Path.home() / "Downloads"
+    home, failed = job.folder or user_folder("Download"), []
     for n, address in enumerate(addresses):
-        if not re.match(r"https?://", address):
+        if not re.match(r"(?i)https?://", address):
             address = "https://" + address
         job.progress(n / len(addresses), address)
-        made = web_pdf(job, address, job.get("landscape", False))
-        title = pymupdf.open(made).metadata.get("title") or re.sub(r"https?://(www\.)?", "", address)
+        try:
+            if not re.match(r"(?i)https?://[^\s/?#]+([/?#]|$)", address):
+                raise ToolError(f"{addresses[n]} is not a web address.")
+            made = web_pdf(job, address, job.get("landscape", False))
+        except ToolError as ex:
+            failed.append(str(ex))
+            continue
+        title = (pymupdf.open(made).metadata or {}).get("title") or re.sub(r"(?i)https?://(www\.)?|\.pdf$", "", address)
         job.write(job.out(home / (title.replace("/", "-")[:80].strip() + ".pdf")), made.read_bytes())
     if job.files:
         files_to_pdf(job)
+    tell(job, failed)
 
 
 def scan(job):

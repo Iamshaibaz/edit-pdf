@@ -1,4 +1,7 @@
-"""Print one web page to PDF: python -m core.webpage ADDRESS OUT [landscape]"""
+"""Print one web page to PDF: python -m core.webpage ADDRESS OUT [landscape]
+
+Ends with 0 when all is well, 3 when the page can't be loaded and 6 when it was printed without ever finishing.
+"""
 import os
 import sys
 
@@ -6,12 +9,16 @@ from PySide6.QtCore import QMarginsF, QTimer, QUrl
 from PySide6.QtGui import QPageLayout, QPageSize
 from PySide6.QtNetwork import QNetworkProxy
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineUrlRequestInfo as Info, QWebEngineUrlRequestInterceptor
+from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QApplication
 from shiboken6 import delete
+
+from .system import MAC
 
 LOOKS = (Info.ResourceTypeImage, Info.ResourceTypeStylesheet, Info.ResourceTypeScript, Info.ResourceTypeFontResource,
          Info.ResourceTypeMedia, Info.ResourceTypeFavicon)
 FRAMES = (Info.ResourceTypeMainFrame, Info.ResourceTypeSubFrame)
+PATIENCE = 45000
 
 
 class Guard(QWebEngineUrlRequestInterceptor):
@@ -29,6 +36,8 @@ class Guard(QWebEngineUrlRequestInterceptor):
 
 def main(address, out, landscape):
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    if not MAC:
+        os.environ["QT_QUICK_BACKEND"] = "software"   # there may be no graphics card that draws without a screen
     local = address.lower().startswith("file:")
     if local:   # the guard doesn't see every way out, so addresses lead nowhere and all else ends at a proxy that isn't there
         os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
@@ -40,21 +49,71 @@ def main(address, out, landscape):
     if local:
         profile.setUrlRequestInterceptor(guard)
     page = QWebEnginePage(profile)
+    view = QWebEngineView()   # without one a page is 0 pixels wide and hidden, and its charts stay empty
+    view.setPage(page)
+    view.resize(1000, 1200)
+    view.show()   # not on the screen, thanks to the platform above
     layout = QPageLayout(QPageSize(QPageSize.A4), QPageLayout.Landscape if landscape else QPageLayout.Portrait,
                          QMarginsF(12, 12, 12, 12), QPageLayout.Millimeter)
+    top, good, taken = 0, 0, []
+    scroll = QTimer(interval=60)   # much of a page only appears once somebody gets there
+    settle = QTimer(singleShot=True, interval=1200)   # late pictures and scripts, or a page that forwards to another
+    wait = QTimer(singleShot=True, interval=PATIENCE)
+
+    def step():
+        nonlocal top
+        page.runJavaScript(f"scrollTo({{top: {top}, behavior: 'instant'}}); document.documentElement.scrollHeight", 0, reached)
+        top += 1000
+
+    def reached(height):
+        if scroll.isActive() and top >= min(height or 0, 60000):
+            scroll.stop()
+            page.runJavaScript("scrollTo({top: 0, behavior: 'instant'})")
+            settle.start()
 
     def loaded(ok):
-        if not ok:
-            app.exit(3)
-            return
-        # Let late pictures and scripts settle first.
-        QTimer.singleShot(1200, lambda: page.printToPdf(out, layout))
+        nonlocal top
+        if ok:
+            settle.stop()
+            top = 0
+            scroll.start()
+        else:   # the address of a PDF counts as a page that failed before it counts as a download
+            QTimer.singleShot(400, lambda: taken or app.exit(3))
 
+    def download(item):
+        if local or taken or not (item.mimeType() == "application/pdf" or item.downloadFileName().lower().endswith(".pdf")):
+            return
+        taken.append(item)
+        item.setDownloadDirectory(os.path.dirname(out))
+        item.setDownloadFileName(os.path.basename(out))
+        item.isFinishedChanged.connect(lambda: app.exit(0 if item.state() == item.DownloadState.DownloadCompleted else 3))
+        item.accept()
+
+    def finish():
+        wait.stop()
+        page.printToPdf(out, layout)
+
+    def enough():
+        if not taken:
+            page.loadFinished.disconnect(loaded)
+            page.runJavaScript("document.body ? document.body.innerText.trim().length : 0", 0, unfinished)
+
+    def unfinished(words):   # something on the page never arrives, so what is there has to do
+        nonlocal good
+        good = 6
+        loaded(True) if words else app.exit(3)
+
+    scroll.timeout.connect(step)
+    settle.timeout.connect(finish)
+    wait.timeout.connect(enough)
+    profile.downloadRequested.connect(download)
     page.loadFinished.connect(loaded)
-    page.pdfPrintingFinished.connect(lambda _, ok: app.exit(0 if ok else 4))
-    QTimer.singleShot(90000, lambda: app.exit(5))
+    page.pdfPrintingFinished.connect(lambda _, ok: app.exit(good if ok else 4))
+    wait.start()
+    QTimer.singleShot(2 * PATIENCE, lambda: app.exit(5))
     page.load(QUrl(address))
     code = app.exec()
+    delete(view)
     delete(page)   # has to go before its profile
     return code
 
