@@ -672,6 +672,11 @@ class Ui(ToolCase):
         self.drop(t.drop, self.path)
         self.assertEqual((t.files, t.list.count()), ([two, self.path], 2))
         self.assertIn("one.pdf is not there", self.w.toast.text.text())
+        photo = folder / "photo.png"
+        photo.write_bytes(picture())
+        self.w.show_page(self.e)
+        self.drop(self.w, folder)
+        self.assertEqual((t.tool.id, t.files), ("merge", [photo, two]))
 
     # ---- tools ----
     def test_every_tool_screen_opens(self):
@@ -735,6 +740,20 @@ class Ui(ToolCase):
             self.assertEqual((set(self.dir.iterdir()), t.process), (before, None))
             self.assertIn("Nothing was saved", self.w.toast.text.text())
         self.assertIs(self.w.stack.currentWidget(), self.w.home)
+
+    def test_back_to_the_open_file(self):
+        path, t = self.report("big.pdf", 150), self.w.tools
+        self.answer(QMessageBox.No)
+        for close, back in ((lambda: None, self.e), (self.w.go_home, self.w.home)):
+            self.w.open_tool("split", [path])
+            t.run()
+            self.open()
+            close()
+            self.w.open_tool("merge")   # not stopped, so the running tool is shown
+            self.assertEqual((self.w.stack.currentWidget(), t.tool.id), (t, "split"))
+            t.cancel()
+            t.leave()
+            self.assertIs(self.w.stack.currentWidget(), back)
 
     def test_files_made_before_a_problem(self):
         good, bad, t = self.report("good.pdf"), self.dir / "bad.pdf", self.w.tools

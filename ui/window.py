@@ -56,10 +56,9 @@ class Window(QMainWindow):
         self.editor.said.connect(self.say)
         self.editor.title_changed.connect(self._title)
         self.editor.saved.connect(self.remember)
-        self.tools.back.connect(lambda: self.show_page(self.editor if self.from_editor else self.home))
+        self.tools.back.connect(lambda: self.show_page(self.editor if self.editor.file else self.home))
         self.tools.edit.connect(self.open_path)
         self.tools.said.connect(self.say)
-        self.from_editor = False
         self.show_recent()
 
     def say(self, text, kind="check"):
@@ -196,7 +195,6 @@ class Window(QMainWindow):
         elif not self.tools.may_stop():
             self.show_page(self.tools)
         else:
-            self.from_editor = self.stack.currentWidget() is self.editor
             self.tools.start(spec, files)
             self.show_page(self.tools)
 
@@ -232,7 +230,7 @@ class Window(QMainWindow):
             if len(files) == 1:
                 self.open_path(files[0])
             elif files:
-                self.open_tool("merge" if all(ext(f) == "pdf" for f in files) else "any-pdf", files)
+                self.open_tool("merge" if any(ext(f) == "pdf" for f in files) else "any-pdf", files)   # only Merge takes PDFs too
             elif paths:
                 self.say("There is no file in that folder that can be used here", "close")
 
