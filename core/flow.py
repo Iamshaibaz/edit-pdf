@@ -2,12 +2,14 @@
 
 Word, Markdown, HTML and e-book export all build on this.
 """
+import io
 import re
 from dataclasses import dataclass, field
 from itertools import groupby
 from statistics import median
 
 import pymupdf
+from PIL import Image
 
 from .upright import upright
 
@@ -73,8 +75,9 @@ def _runs(line, links):
     for s in line["spans"]:
         text = s["text"].replace("\xad", "-").replace("\xa0", " ")
         middle = pymupdf.Point((s["bbox"][0] + s["bbox"][2]) / 2, (s["bbox"][1] + s["bbox"][3]) / 2)
+        white = min(s["color"] >> k & 255 for k in (16, 8, 0)) > 220   # it stood on a dark band, which stays behind
         run = Run(text, round(s["size"] * 2) / 2, bool(s["flags"] & 16) or "bold" in s["font"].lower(),
-                  bool(s["flags"] & 2), s["color"], font_name(s["font"]),
+                  bool(s["flags"] & 2), 0 if white else s["color"], font_name(s["font"]),
                   next((uri for box, uri in links if middle in box), ""))
         _add(runs, run)
     return runs
@@ -226,7 +229,7 @@ def read_page(page, pictures=True):
         box = pymupdf.Rect(b["bbox"])
         if b["type"] == 1:
             if pictures and box.width > 8 and box.height > 8 and b["image"]:
-                items.append(Picture(b["image"], b["ext"], box))
+                items.append(Picture(*_as_shown(b), box))
             continue
         for inside, lines in groupby(b["lines"], lambda line: "inside" in line):
             if not inside:   # words close to a table often share a block with its rows
@@ -235,6 +238,33 @@ def read_page(page, pictures=True):
     column = _by_column([i.box for i in items], width, _from_right(_words(texts))) if _columns(texts, width) else None
     items.sort(key=lambda i: column(i.box) if column else (round(i.box.y0), i.box.x0))
     return _join_rows(items, left)
+
+
+def _as_shown(b):
+    """The data of a picture, turned and mirrored as on the page, with see-through parts kept."""
+    a, down, right, d = b["transform"][:4]
+    lying = abs(down) > abs(a)
+    across, down = (right, down) if lying else (a, d)
+    if not (lying or across < 0 or down < 0 or b.get("mask")):
+        return b["image"], b["ext"]
+    try:
+        pix = pymupdf.Pixmap(b["image"])
+        if pix.colorspace and pix.colorspace.n > 3:
+            pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
+        im = Image.open(io.BytesIO(pix.tobytes("png")))
+        if b.get("mask"):
+            mask = Image.open(io.BytesIO(pymupdf.Pixmap(b["mask"]).tobytes("png"))).convert("L")
+            im = im.convert("RGB").resize(max(im.size, mask.size))
+            im.putalpha(mask.resize(im.size))
+        for wanted, way in ((lying, Image.Transpose.TRANSPOSE), (across < 0, Image.Transpose.FLIP_LEFT_RIGHT),
+                            (down < 0, Image.Transpose.FLIP_TOP_BOTTOM)):
+            im = im.transpose(way) if wanted else im
+        photo = b["ext"] in ("jpeg", "jpg") and im.mode in ("L", "RGB")   # as a PNG a scan gets many times larger
+        out = io.BytesIO()
+        im.save(out, "JPEG" if photo else "PNG", **({"quality": 92} if photo else {}))
+        return out.getvalue(), "jpeg" if photo else "png"
+    except Exception:   # better as it is stored than not at all
+        return b["image"], b["ext"]
 
 
 def _side(box, width):

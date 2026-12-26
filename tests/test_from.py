@@ -139,6 +139,31 @@ class FromPdf(ToolCase):
         for made in self.convert(doc, "pdf-text", "pdf-md"):
             self.assertEqual(re.findall(r"\[(\d)", made.read_text().replace("\\", "")), list("01234567"), made)
 
+    def test_pictures_look_as_on_the_page(self):
+        from core.flow import Para, Picture, read_page
+        im = Image.new("RGBA", (120, 60), (0, 0, 255, 0))
+        im.paste((255, 0, 0, 255), (0, 0, 60, 60))
+        logo = io.BytesIO()
+        im.save(logo, "PNG")
+        doc = pymupdf.open()
+        p = doc.new_page()
+        p.insert_image((100, 100, 160, 220), stream=logo.getvalue(), rotate=90)
+        p.draw_rect((60, 300, 400, 340), fill=(0, 0, 0.5))
+        p.insert_text((70, 325), "White on blue", color=(1, 1, 1))
+        p.set_rotation(90)
+        shown = p.get_pixmap(dpi=72)
+        items = read_page(p)
+        self.assertEqual([r.color for i in items if isinstance(i, Para) for r in i.runs], [0])
+        pictures = [i for i in items if isinstance(i, Picture)]
+        self.assertEqual(len(pictures), 1)
+        for i in pictures:
+            got = Image.open(io.BytesIO(i.data)).convert("RGBA")
+            got = Image.alpha_composite(Image.new("RGBA", got.size, "white"), got).convert("RGB").resize((round(i.box.width), round(i.box.height)))
+            want = Image.frombytes("RGB", (shown.width, shown.height), shown.samples).crop([round(v) for v in i.box])
+            for spot in ((0.2, 0.2), (0.8, 0.2), (0.2, 0.8), (0.8, 0.8)):
+                x, y = round(got.width * spot[0]), round(got.height * spot[1])
+                self.assertLess(max(abs(a - b) for a, b in zip(got.getpixel((x, y)), want.getpixel((x, y)))), 60, (i.box, spot))
+
     def test_photos_without_the_usual_start(self):
         import docx
         photo = picture("JPEG")
