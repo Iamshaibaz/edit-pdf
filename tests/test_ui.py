@@ -562,7 +562,7 @@ class Ui(ToolCase):
         self.click(0, 340, 552)
         self.e.save()
         self.key(Qt.Key_Delete)
-        self.assertEqual(len(list(self.doc()[0].annots())), 3)
+        self.assertEqual([round(a.rect.y0 / 10) * 10 for a in self.doc()[0].annots()], [580, 620])
 
     def test_locked_file(self):
         answers = iter([("wrong", True), ("pw", True)])

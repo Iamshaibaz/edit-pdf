@@ -400,8 +400,6 @@ class Editor(QWidget):
         except Exception as ex:
             self.said.emit(f"Could not save: {getattr(ex, 'strerror', None) or ex}", "close")
             return False
-        if self.canvas.annot:   # its number changes when the file is saved, and Delete would remove another one
-            self.canvas.clear_selection()
         self._state()
         self.said.emit(f"Saved {path.name}", "check")
         self.saved.emit(str(path))
