@@ -1,0 +1,90 @@
+"""Forget what a PDF says about words that are gone.
+
+A PDF can hold a second, hidden copy of its words (/ActualText, /Alt, /E) for copying, searching and
+reading aloud. MuPDF takes the letters off the page but leaves most of these copies.
+"""
+import re
+from collections import Counter
+from string import punctuation
+
+KEYS = ("ActualText", "Alt", "E")
+STRING = rb"\((?:\\.|[^\\()])*\)|<[0-9A-Fa-f\s]*>"
+COPY = re.compile(rb"/(?:ActualText|Alt|E)\s*(" + STRING + rb")", re.S)
+PART = re.compile(rb"<<(?:" + STRING + rb"|[^<>()])*>>\s*BDC(\s*EMC)?", re.S)   # the copy stands on the page itself
+NAMED = re.compile(rb"/([^\s/<>()\[\]{}%]+)\s+BDC\s*EMC")                           # it stands in a list, and nothing is shown any more
+NOTED = re.compile(r"/(?:ActualText|Alt|E|T)\s*[(<]")
+
+
+def words_on(page):
+    return Counter(w[4] for w in page.get_text("words"))
+
+
+def _plain(raw):
+    """The words in a string as a page writes it."""
+    if raw[:1] == b"<":
+        digits = re.sub(rb"[<>\s]", b"", raw).decode()
+        data = bytes.fromhex(digits + "0" * (len(digits) % 2))
+    else:
+        data = re.sub(rb"\\([0-7]{1,3}|.)", lambda m: bytes([int(m[1], 8) & 255]) if m[1].isdigit() else
+                      {b"n": b"\n", b"r": b"\r", b"t": b"\t", b"b": b"\b", b"f": b"\f"}.get(m[1], m[1]), raw[1:-1], flags=re.S)
+    return data.decode("utf-16" if data[:2] in (b"\xfe\xff", b"\xff\xfe") else
+                       "utf-8-sig" if data[:3] == b"\xef\xbb\xbf" else "latin-1", "replace")
+
+
+def _holds(said, words):
+    """Whether a copy holds one of these words. A copy of one or two letters alone may be a syllable needed elsewhere."""
+    said = said.lower()
+    parts = said.split()
+    return any(w in said if len(w) > 2 else len(parts) > 1 and w in parts for w in words)
+
+
+def _bare(words):
+    return {w.strip(punctuation).lower() or w for w in words}
+
+
+def _find(doc, xref, *names):
+    """Where to read and write keys of an inner list: (object that holds it, path inside that object)."""
+    path = ""
+    for name in names:
+        kind, value = doc.xref_get_key(xref, path + name)
+        xref, path = (int(value.split()[0]), "") if kind == "xref" else (xref, f"{path}{name}/")
+    return xref, path
+
+
+def forget(page, words):
+    """Drop the copies on a page that hold one of these words, and those of parts that show nothing any more.
+
+    Not every copy: Hindi and other joining scripts need theirs, or the rest could no longer be searched."""
+    doc, words = page.parent, _bare(words)
+    empty, forms = set(), {o[0] for o in page.get_xobjects()}
+
+    def part(m):
+        return COPY.sub(lambda c: b"" if m[1] or _holds(_plain(c[1]), words) else c[0], m[0])
+
+    for x in {*page.get_contents()} | forms:
+        old = doc.xref_stream(x) or b""
+        empty |= {name.decode("latin-1") for name in NAMED.findall(old)}
+        new = PART.sub(part, old)
+        if new != old:
+            doc.update_stream(x, new)
+    for at in {page.xref} | forms:
+        x, path = _find(doc, at, "Resources", "Properties")
+        lists = doc.xref_get_key(x, path[:-1])[1] if path else doc.xref_object(x, compressed=True)
+        for name in re.findall(r"/([^\s/<>()\[\]{}%]+)\s*(?:<<|\d+ \d+ R)", lists):
+            own, inside = _find(doc, x, *path.split("/")[:-1], name)
+            for key in KEYS:
+                kind, said = doc.xref_get_key(own, inside + key)
+                if kind == "string" and (name in empty or _holds(said, words)):
+                    doc.xref_set_key(own, inside + key, "null")
+
+
+def forget_tags(doc, words):
+    """The same for the outline of a tagged PDF: headings, paragraphs, tables and so on."""
+    words = _bare(words)
+    if words and doc.xref_get_key(doc.pdf_catalog(), "StructTreeRoot")[0] != "null":
+        for x in range(1, doc.xref_length()):   # there can be many thousands, and reading each key is slow
+            if NOTED.search(doc.xref_object(x, compressed=True)) and doc.xref_get_key(x, "S")[0] == "name":
+                for key in (*KEYS, "T"):
+                    kind, said = doc.xref_get_key(x, key)
+                    if kind == "string" and _holds(said, words):
+                        doc.xref_set_key(x, key, "null")

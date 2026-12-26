@@ -2,7 +2,7 @@ import unittest
 
 import pymupdf
 
-from core import edit
+from core import edit, textedit
 
 from .helpers import ToolCase, picture
 
@@ -80,6 +80,42 @@ class EditPage(ToolCase):
         self.assertNotIn("banana", page.get_text())
         self.assertIn("with the word", page.get_text())
         self.assertEqual(page.get_pixmap().pixel(int(r.x0 + r.width / 2), int(r.y0 + r.height / 2)), (0, 0, 0))
+
+    def test_redact_and_edit_leave_no_second_copy(self):
+        """Form answers and the hidden copies of words, for reading aloud, are kept apart from the page."""
+        def paper():
+            doc = pymupdf.open()
+            page = doc.new_page()
+            page.insert_text((72, 100), "font")
+            doc.update_stream(page.get_contents()[0], b"/Span <</ActualText (Secret plan)>> BDC BT /helv 11 Tf 72 742 Td (Secret plan) Tj ET EMC "
+                              b"/Span <</ActualText (Open door)>> BDC BT /helv 11 Tf 72 700 Td (Open door) Tj ET EMC")
+            edit.add_field(page, "text", (72, 200, 200, 220))
+            box, field, tag = next(page.widgets()).xref, doc.get_new_xref(), doc.get_new_xref()
+            edit.fill(page, box, "Secret answer")
+            doc.update_object(field, f"<</FT/Tx/T(id)/V(Secret answer)/Kids[{box} 0 R]>>")   # one answer can have several boxes
+            for key, value in (("Parent", f"{field} 0 R"), ("T", "null"), ("V", "null")):
+                doc.xref_set_key(box, key, value)
+            doc.xref_set_key(doc.pdf_catalog(), "AcroForm/Fields", f"[{field} 0 R]")
+            doc.update_object(tag, "<</Type/StructElem/S/P/ActualText(Secret plan)>>")
+            doc.xref_set_key(doc.pdf_catalog(), "StructTreeRoot", f"<</K {tag} 0 R>>")
+            return pymupdf.open("pdf", doc.tobytes())
+
+        def everything(doc):
+            doc = pymupdf.open("pdf", doc.tobytes(garbage=3))
+            return b"".join(doc.xref_object(x).encode() + (doc.xref_stream(x) or b"") for x in range(1, doc.xref_length()))
+        self.assertEqual(everything(paper()).count(b"Secret"), 5)
+        doc = paper()
+        edit.redact(doc[0], (60, 80, 210, 110))
+        edit.redact(doc[0], (60, 195, 210, 210))
+        left = everything(doc)
+        self.assertNotIn(b"Secret", left)
+        self.assertEqual(left.count(b"Open door"), 2)
+
+        doc = paper()
+        line = next(ln for ln in textedit.page_lines(doc[0]) if "Secret plan" in ln.text)
+        left = everything(textedit.replace_line(doc.tobytes(), 0, line, "Public plan").doc)
+        self.assertNotIn(b"Secret plan", left)
+        self.assertEqual(left.count(b"Open door"), 2)
 
     def test_forms(self):
         page = self.page()

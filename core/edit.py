@@ -1,7 +1,9 @@
 """Changes the editor makes to a page. All points are as seen on screen, in PDF units."""
+import re
+
 import pymupdf
 
-from . import draw
+from . import draw, spoken
 from .upright import upright
 
 MARKS = {"highlight": "add_highlight_annot", "underline": "add_underline_annot", "strike": "add_strikeout_annot"}
@@ -88,16 +90,47 @@ def whiteout(page, rect):
     page.draw_quad(pymupdf.Rect(rect).quad, color=None, fill=(1, 1, 1))   # draw_rect() ignores the page's unit
 
 
+def _refs(doc, xref, key):
+    """The numbers of the objects a key names, such as a field's /Kids."""
+    kind, value = doc.xref_get_key(xref, key)
+    if kind == "xref" and key == "Kids":
+        value = doc.xref_object(int(value.split()[0]), compressed=True)
+    return [int(n) for n in re.findall(r"(\d+) \d+ R", value)]
+
+
+def drop_fields(page, gone):
+    """Delete the form fields for which gone(field) is true; answers are kept apart from the page's own words."""
+    doc, fields = page.parent, [w for w in page.widgets() if gone(w)]
+    empty = set()
+    for w in fields:
+        up = _refs(doc, w.xref, "Parent")
+        page.delete_widget(w)
+        while up and empty.issuperset(_refs(doc, up[0], "Kids")):   # the answer may belong to a parent, which stays
+            for key in ("V", "DV", "RV"):
+                doc.xref_set_key(up[0], key, "null")
+            empty.add(up[0])
+            up = _refs(doc, up[0], "Parent")
+    kind, form = doc.xref_get_key(doc.pdf_catalog(), "AcroForm")
+    if fields and kind != "null":   # some forms hold a second copy of every answer
+        doc.xref_set_key(*(int(form.split()[0]), "XFA") if kind == "xref" else (doc.pdf_catalog(), "AcroForm/XFA"), "null")
+    return len(fields)
+
+
 def redact(page, rect, fill=(0, 0, 0)):
-    """Remove everything in an area: words, pictures and drawings."""
+    """Remove everything in an area: words, pictures, drawings and form answers."""
     upright(page)
     rect = pymupdf.Rect(rect)
+    drop_fields(page, lambda w: w.rect.intersects(rect))
     for annot in list(page.annots()):   # notes and marks there would still show what was below
         if annot.rect.intersects(rect):
             page.delete_annot(annot)
+    before = spoken.words_on(page)
     page.add_redact_annot(rect, fill=fill)
     page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_PIXELS,
                           graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_TOUCHED)
+    gone = before - spoken.words_on(page)
+    spoken.forget(page, gone)
+    spoken.forget_tags(page.parent, gone)
 
 
 def crop(doc, pages, rect):

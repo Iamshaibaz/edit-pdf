@@ -15,6 +15,7 @@ from statistics import median
 import pymupdf
 from fontTools.ttLib import TTFont
 
+from . import spoken
 from .draw import for_writer, unit
 from .fonts import COMPLEX, FAMILIES, installed_font, with_letter_table
 from .upright import settle
@@ -466,7 +467,7 @@ def remove_letters(page, line, start, stop):
     def at(x, y):
         return pymupdf.Point(line.origin.x + x * dx - y * dy, line.origin.y + x * dy + y * dx)
 
-    drop = clear_height(line, page_lines(page), size)
+    drop, words = clear_height(line, page_lines(page), size), spoken.words_on(page)
     k = start
     while k < stop:   # one thin strip per run on the same height, clear of nearby lines
         m = k
@@ -482,6 +483,9 @@ def remove_letters(page, line, start, stop):
     page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE,
                           graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
                           text=pymupdf.PDF_REDACT_TEXT_REMOVE)
+    words -= spoken.words_on(page)
+    spoken.forget(page, words)
+    spoken.forget_tags(page.parent, words)
 
     left = [(ln["kind"], tuple(round(v) for v in ln["from"])) for ln in page.get_links()]
     for ln in links:   # removing text also drops links lying on it
