@@ -599,7 +599,53 @@ def clean(job):
         doc.scrub(hidden_text=False, remove_links=False, reset_fields=False, reset_responses=False,
                   redactions=False, clean_pages=False)
         doc.set_metadata({})
+        _clean_rest(doc)
         job.save(doc, job.out(path, " - no metadata"), garbage=4)
+
+
+def _clean_rest(doc):
+    """What scrub() leaves: where a photo was taken, attached invoices, who wrote a note, private data of programs."""
+    if doc.xref_get_key(doc.pdf_catalog(), "OpenAction/S")[1] == "/JavaScript":
+        doc.xref_set_key(doc.pdf_catalog(), "OpenAction", "null")
+    for x in range(1, doc.xref_length()):
+        if doc.xref_get_key(x, "Subtype")[1] == "/Image" and doc.xref_get_key(x, "Filter")[1].strip("[ ]") == "/DCTDecode":
+            old = doc.xref_stream_raw(x)
+            new = plain_jpeg(old)
+            if new != old:
+                how = doc.xref_get_key(x, "DecodeParms")[1]
+                doc.update_stream(x, new, compress=False)
+                doc.xref_set_key(x, "Filter", "/DCTDecode")
+                doc.xref_set_key(x, "DecodeParms", how.strip("[]"))
+        for key in ("PieceInfo", "AF", "LastModified", "AAPL:AKExtras"):   # the last one is a Mac's own copy of a note
+            if doc.xref_get_key(x, key)[0] != "null":
+                doc.xref_set_key(x, key, "null")
+    for page in doc:
+        for note in edit.notes(page):
+            if note.type[0] == pymupdf.PDF_ANNOT_FILE_ATTACHMENT:   # its file is empty now
+                page.delete_annot(note)
+            else:
+                doc.xref_set_key(note.xref, "T", "null")
+
+
+def plain_jpeg(data):
+    """A JPEG without Exif, Photoshop and comment parts and without what phones add after its end. The picture itself
+    is not touched; colour profiles (APP2) and Adobe's colour mark (APP14) are needed for it and stay."""
+    out, at, drawn = bytearray(data[:2]), 2, False
+    while at + 4 <= len(data) + 2 and data[at:at + 1] == b"\xff":
+        kind = data[at + 1]
+        if kind == 0xD9:
+            break
+        if kind == 0xFF:   # padding
+            at += 1
+            continue
+        end = at + 2 + int.from_bytes(data[at + 2:at + 4], "big")
+        if kind == 0xDA:   # picture data follows, up to the next mark
+            mark = re.compile(rb"\xff[^\x00\xff\xd0-\xd7]").search(data, end)
+            end, drawn = mark.start() if mark else len(data), True
+        part, at = data[at:end], end
+        if kind not in (0xE1, 0xED, 0xFE) and not (kind == 0xE2 and part[4:15] != b"ICC_PROFILE"):
+            out += part
+    return bytes(out) + b"\xff\xd9" if drawn else data
 
 
 def compare(job):

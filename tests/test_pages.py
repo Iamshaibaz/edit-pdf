@@ -1,11 +1,14 @@
 import json
+import re
 import subprocess
 import sys
 import unittest
+from io import BytesIO
 from pathlib import Path
 from unittest import mock
 
 import pymupdf
+from PIL import Image
 
 from core import edit
 from core.document import NeedPassword
@@ -383,6 +386,22 @@ class Security(ToolCase):
         self.assertFalse(doc.metadata["author"])
         self.assertIn("banana", doc[0].get_text())
         self.assertTrue(doc[0].get_links())
+        about, photo, path = Image.Exif(), self.dir / "photo.jpg", self.dir / "photo.pdf"
+        about[0x010F] = "Zebraphone"
+        Image.effect_noise((300, 200), 60).convert("RGB").save(photo, exif=about, comment=b"by Zebra")
+        doc = pymupdf.open()
+        page = doc.new_page()
+        page.insert_image((50, 50, 350, 250), filename=photo)
+        page.add_text_annot((400, 100), "please check").set_info(title="Zebra")
+        page.add_file_annot((400, 200), b"secret", "Zebra.txt")
+        for key, value in (("PieceInfo", "<</App<</Private(Zebra)>>>>"), ("AF", "[<</Type/Filespec/F(Zebra.xml)>>]"), ("OpenAction", "<</S/JavaScript/JS(Zebra)>>")):
+            doc.xref_set_key(doc.pdf_catalog(), key, value)
+        doc.save(path)
+        self.assertIn(b"Zebraphone", path.read_bytes())
+        doc = self.pdf("clean", path)
+        self.assertFalse(re.search(b"Zebra|" + b"Zebra".hex().encode(), self.job.results[0].read_bytes(), re.I))
+        self.assertEqual([a.info["content"] for a in doc[0].annots()], ["please check"])
+        self.assertEqual(Image.open(BytesIO(doc.extract_image(doc[0].get_images()[0][0])["image"])).tobytes(), Image.open(photo).tobytes())
 
     def test_compare(self):
         a, b = self.report("a.pdf"), self.dir / "b.pdf"
