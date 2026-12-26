@@ -184,6 +184,7 @@ class Canvas(QGraphicsView):
         self.setResizeAnchor(QGraphicsView.NoAnchor)
         self.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
         self.setMouseTracking(True)
+        self.setAcceptDrops(False)   # files dropped here are for the window
         self.setAccessibleName("Pages")
         self.setViewportUpdateMode(QGraphicsView.SmartViewportUpdate)
         self.doc, self.items_, self.current, self.zoom = None, [], 0, 1.0

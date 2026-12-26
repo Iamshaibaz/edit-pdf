@@ -11,7 +11,7 @@ _home = tempfile.TemporaryDirectory(prefix="edit-pdf-ui-")   # never touch real 
 
 import pymupdf
 from PIL import Image
-from PySide6.QtCore import QMimeData, QPoint, QPointF, QProcess, QSettings, Qt, QTimer
+from PySide6.QtCore import QMimeData, QPoint, QPointF, QProcess, QSettings, Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QDropEvent, QFileOpenEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QLabel, QMessageBox
@@ -638,6 +638,32 @@ class Ui(ToolCase):
             for t in (t for t in TOOLS if t.run):
                 self.w.open_tool(t.id)
                 self.assertEqual(set(self.w.tools.values()), {o.key for o in t.options}, t.id)
+    def drop(self, widget, *paths):
+        """Let go of files over a widget: the first one below the mouse that takes files gets them."""
+        data = QMimeData()
+        data.setUrls([QUrl.fromLocalFile(str(p)) for p in paths])
+        while not widget.acceptDrops():
+            widget = widget.parentWidget()
+        widget.dropEvent(QDropEvent(QPointF(5, 5), Qt.CopyAction, data, Qt.LeftButton, Qt.NoModifier))
+        QTest.qWait(5)
+
+    def test_dropped_files_and_folders(self):
+        self.open()
+        folder = self.dir / "papers"
+        folder.mkdir()
+        one = self.report("papers/one.pdf")
+        (folder / "._one.pdf").write_bytes(b"what a Mac leaves on other disks")
+        self.drop(self.c.viewport(), one)
+        self.assertEqual(self.e.file.path, one)
+        two = self.report("papers/two.pdf")
+        self.drop(self.w, folder)
+        t = self.w.tools
+        self.assertEqual((t.tool.id, t.files), ("merge", [one, two]))
+        one.unlink()
+        self.drop(t.drop, self.path)
+        self.assertEqual((t.files, t.list.count()), ([two, self.path], 2))
+        self.assertIn("one.pdf is not there", self.w.toast.text.text())
+
                 self.assertEqual(self.w.tools.go.isEnabled(), not t.files, t.id)
 
     def test_run_a_tool(self):

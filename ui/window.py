@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QProcess, QPropertyAnimation, QSettings
+from PySide6.QtCore import QEasingCurve, QProcess, QPropertyAnimation, QSettings, QTimer
 from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QGraphicsOpacityEffect, QInputDialog, QLineEdit, QMainWindow, QMessageBox, QStackedWidget,
@@ -16,7 +16,7 @@ from core.to_pdf import ALL, ext
 from . import theme
 from .editor import Editor
 from .home import Home
-from .toolpage import ToolPage
+from .toolpage import ToolPage, files_in
 from .widgets import IconButton, Toast, shortcut
 
 
@@ -218,7 +218,7 @@ class Window(QMainWindow):
         self._hot(False)
         paths = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
         e.acceptProposedAction()
-        self.take_files(paths)
+        QTimer.singleShot(0, self, lambda: self.take_files(paths))   # a question would keep the other program waiting
 
     def take_files(self, paths):
         paths = [os.path.abspath(p) for p in paths]   # tools run in a folder of their own
@@ -227,10 +227,14 @@ class Window(QMainWindow):
             self.say("Wait until this is done, or cancel it first", "clock")
         elif here is self.tools and self.tools.tool.takes:
             self.tools.add(paths)
-        elif len(paths) == 1:
-            self.open_path(paths[0])
-        elif paths:
-            self.open_tool("merge" if all(ext(p) == "pdf" for p in paths) else "any-pdf", paths)
+        else:
+            files = [f for p in paths for f in (files_in(p, ALL) if os.path.isdir(p) else [p])]
+            if len(files) == 1:
+                self.open_path(files[0])
+            elif files:
+                self.open_tool("merge" if all(ext(f) == "pdf" for f in files) else "any-pdf", files)
+            elif paths:
+                self.say("There is no file in that folder that can be used here", "close")
 
     # ---- window ----
     def recolor(self, *_):

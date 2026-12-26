@@ -28,6 +28,13 @@ LANGS = {"eng": "English", "hin": "Hindi", "tel": "Telugu", "tam": "Tamil", "kan
          "por": "Portuguese", "rus": "Russian", "jpn": "Japanese", "kor": "Korean", "chi_sim": "Chinese"}
 
 
+def files_in(folder, kinds):
+    """The files of these kinds in a folder, without the hidden ones a Mac leaves on other disks."""
+    with suppress(OSError):
+        return sorted(p for p in Path(folder).iterdir() if ext(p) in kinds and not p.name.startswith("."))
+    return []
+
+
 def show_file(path):
     """Open the folder a file is in; the Finder can point at the file too."""
     if MAC:
@@ -292,7 +299,7 @@ class ToolPage(QWidget):
         wrong = 0
         for path in map(Path, paths):
             if os.path.isdir(path):
-                self.add(sorted(p for p in path.iterdir() if ext(p) in self.tool.takes))
+                self.add(files_in(path, self.tool.takes))
             elif ext(path) not in self.tool.takes or not os.path.isfile(path):
                 wrong += 1
             elif path not in self.files:
@@ -320,6 +327,10 @@ class ToolPage(QWidget):
 
     def _show_files(self):
         self.list.clear()
+        gone = [path for path in self.files if not os.path.isfile(path)]
+        if gone:
+            self.files = [path for path in self.files if path not in gone]
+            self.said.emit(f"{gone[0].name} is not there any more", "close")
         for path in self.files:
             item = QListWidgetItem()
             item.setData(Qt.UserRole, str(path))
