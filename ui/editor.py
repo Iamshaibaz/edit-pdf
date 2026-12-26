@@ -357,7 +357,10 @@ class Editor(QWidget):
     def _back(self, step):
         if not self.canvas.finish():
             return
-        page = step(self.canvas.current)
+        try:
+            page = step(self.canvas.current)
+        except OSError as ex:   # a very large file needs room on the disk for this
+            return self.said.emit(f"That could not be done: {ex.strerror}", "close")
         if page is not None:
             self.grid.choose([])   # the same numbers may be other pages now
             self.show_doc()
@@ -623,9 +626,9 @@ class Editor(QWidget):
         start = (self.file.path.parent if self.file.path else Path.home()) / f"{stem} - pages.pdf"
         path = self.ask_name("Save these pages as", start)
         if path:
-            copy = PdfFile(self.file.load(self.file.snapshot()), None, self.file.password)
-            edit.take_pages(copy.doc, pages)
             try:
+                copy = PdfFile(self.file.load(self.file.snapshot()), None, self.file.password)
+                edit.take_pages(copy.doc, pages)
                 copy.save(path)
                 self.said.emit(f"Saved {path.name}", "check")
             except OSError as ex:

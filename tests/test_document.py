@@ -159,6 +159,17 @@ class Document(unittest.TestCase):
             self.assertEqual(f.doc[0].get_text().strip(), "hello world")
             self.assertEqual(PdfFile.open(self.path, "user").doc[0].get_text().strip(), "hello there")
 
+    def test_undo_without_room_changes_nothing(self):
+        f = PdfFile.open(self.path, "user")
+        f.begin()
+        f.doc.new_page()
+        for step in (f.undo, f.cancel):
+            with mock.patch.object(f, "load", side_effect=OSError(28, "No space left on device")), self.assertRaises(OSError):
+                step()
+            self.assertEqual((len(f.doc), f.dirty, f.can_undo, f.can_redo), (2, True, True, False))
+        f.undo()
+        self.assertEqual((len(f.doc), f.dirty, f.can_undo, f.can_redo), (1, False, False, True))
+
     def test_copy_of_a_damaged_file_is_sound(self):
         doc = pymupdf.open()
         doc.new_page()

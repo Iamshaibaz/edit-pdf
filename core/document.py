@@ -157,16 +157,19 @@ class PdfFile:
 
     def cancel(self):
         """Take back the last begin(), when the change failed."""
-        data, self._state, _ = self._undo.pop()
-        self._redo = self._ahead
-        self.doc = self.load(data)
+        data, state, _ = self._undo[-1]
+        self.doc = self.load(data)   # first: a very large file needs room on the disk for this
+        self._state, self._redo = state, self._ahead
+        self._undo.pop()
 
     def _step(self, source, target, page):
         if not source:
             return None
+        data, state, back_to = source[-1]
+        doc = self.load(data)   # first, as in cancel()
         target.append((self.snapshot(), self._state, page))
-        data, self._state, back_to = source.pop()
-        self.doc = self.load(data)
+        source.pop()
+        self.doc, self._state = doc, state
         return min(back_to, len(self.doc) - 1)
 
     def undo(self, page=0):
