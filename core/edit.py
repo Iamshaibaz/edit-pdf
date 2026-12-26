@@ -324,16 +324,25 @@ def arrange(doc, order):
 
     PyMuPDF's select() would also drop the form, attachments, page labels, language and links to named places."""
     out = set(range(len(doc))) - set(order)
-    sheets = [doc.page_xref(n) for n in range(len(doc))]
-    kids = [sheets[n] for n in order]
-    kept = {*kids}.union(*(refs(doc, x, "Annots") for x in kids))   # one object can be used on several pages
-    gone = {x for n in out for x in (sheets[n], *(a[0] for a in doc[n].annot_xrefs()))} - kept - {0}
+    kept = {doc.page_xref(n) for n in order}
+    kept |= {x for page in kept for x in refs(doc, page, "Annots")}   # one object can be used on several pages
+    gone = {x for n in out for x in (doc.page_xref(n), *(a[0] for a in doc[n].annot_xrefs()))} - kept - {0}
     if out:
         for n in out:
             drop_fields(doc[n], lambda w: w.xref not in kept)
         _drop_bookmarks(doc, out)
         doc._remove_links_to(out)
+    reorder(doc, order)
+    if gone:
+        spoken.forget_pages(doc, gone)
+    for x in gone:   # names, tags and the like still point there
+        doc.update_object(x, "<<>>")
+
+
+def reorder(doc, order):
+    """Write only the list of pages anew."""
     pdf, mu = pymupdf._as_pdf_document(doc), pymupdf.mupdf
+    kids = [doc.page_xref(n) for n in order]
     top = int(doc.xref_get_key(doc.pdf_catalog(), "Pages")[1].split()[0])
     for x in {*kids}:   # size, turn and fonts may come from the group a page is in
         mu.pdf_flatten_inheritable_page_items(mu.pdf_new_indirect(pdf, x, 0))
@@ -343,10 +352,6 @@ def arrange(doc, order):
     if pdf.m_internal.rev_page_map:
         mu.ll_pdf_drop_page_tree(pdf.m_internal)
     doc._reset_page_refs()
-    if gone:
-        spoken.forget_pages(doc, gone)
-    for x in gone:   # names, tags and the like still point there
-        doc.update_object(x, "<<>>")
 
 
 def _drop_bookmarks(doc, out):

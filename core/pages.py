@@ -191,35 +191,54 @@ def ghostscript(source, target, *args):
 def repair(job):
     for n, path in enumerate(job.files):
         job.progress(n / len(job.files), path.name)
-        doc = None
         try:
-            doc = pymupdf.open(str(path), filetype="pdf")
+            try:
+                doc = pymupdf.open(str(path), filetype="pdf")
+            except pymupdf.FileDataError:   # cut off inside an object, which can hide all others
+                data = path.read_bytes()
+                doc = pymupdf.open(stream=data[:data.rfind(b"endobj") + 6], filetype="pdf")
             if doc.needs_pass:
                 doc = job.open(path)
-            broken = [p for p in range(len(doc)) if not _draws(doc, p)]
-            pages = len(doc)
-        except (RuntimeError, ValueError, pymupdf.FileDataError):
-            pages, broken = 0, []
-        if not pages:
+            left, sound = [_left(doc, p) for p in range(len(doc))], not doc.is_repaired
+        except (RuntimeError, ValueError, pymupdf.FileDataError, pymupdf.mupdf.FzErrorBase):
+            left, sound = [], False
+        if not any(left):
             fixed = job.temp / "fixed.pdf"
             try:
                 ghostscript(path, fixed)
             except (ToolError, OSError):
                 raise ToolError(f"{path.name} is too damaged; no pages could be recovered.") from None
-            doc, broken = pymupdf.open(fixed), []
-            if all(p.get_pixmap(dpi=20).is_unicolor for p in doc):
-                raise ToolError(f"{path.name} is too damaged; no pages could be recovered.")
-        job.save(doc, job.out(path, " - repaired"), garbage=4, clean=True)
-        job.note(f"{path.name}: {len(doc)} pages recovered" +
-                 (f", but these could not be read: {', '.join(str(b + 1) for b in broken)}" if broken else ""))
+            doc = pymupdf.open(fixed)
+            left, sound = [1] * len(doc), False
+        if not all(left):   # lost pages would break the new file
+            edit.reorder(doc, [p for p, much in enumerate(left) if much])
+        # Sound files may well be blank; a repaired one that shows nothing has lost its key or its pictures.
+        if not sound and all(p.get_pixmap(dpi=20).is_unicolor for p in doc):
+            raise ToolError(f"{path.name} is too damaged; no pages could be recovered.")
+        # Not clean=True: it gives new objects the numbers of lost ones, so damaged pages would show parts of others.
+        job.save(doc, job.out(path, " - repaired"), garbage=4)
+        lost, part = (", ".join(str(p + 1) for p, much in enumerate(left) if much == how) for how in (0, 0.5))
+        job.note(f"{path.name}: {len(doc)} pages recovered" + (f", but these could not be read: {lost}" if lost else "") +
+                 (f". Something is missing on these: {part}" if part else ""))
 
 
-def _draws(doc, n):
+def _left(doc, n):
+    """How much of a page is still in the file: 0, 0.5 for a part of it, or 1."""
+    def there(x):   # a protected file without its key has streams that give nothing
+        return doc.xref_is_stream(x) and bool(doc.xref_stream(x) or len(doc.xref_stream_raw(x)) < 20)
     try:
+        page = doc.page_xref(n)
+        if not doc.xref_get_keys(page):
+            return 0
+        kind, value = doc.xref_get_key(page, "Contents")
+        if kind == "xref" and not doc.xref_is_stream(int(value.split()[0])):
+            value = doc.xref_object(int(value.split()[0]))   # a list of its own
+        parts = [x != "null" and int(x.split()[0]) < doc.xref_length() and there(int(x.split()[0]))
+                 for x in re.findall(r"\d+ \d+ R|null", value if kind != "null" else "")]
         doc[n].get_pixmap(dpi=20)
-        return True
     except Exception:
-        return False
+        return 0
+    return 1 if all(parts) else 0.5 if any(parts) else 0
 
 
 def ocr_files():

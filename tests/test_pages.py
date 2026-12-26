@@ -150,6 +150,22 @@ class Optimize(ToolCase):
         with self.assertRaises(ToolError):
             self.run_tool("repair", broken)
 
+    def test_repair_names_lost_pages(self):
+        self.addCleanup(pymupdf.TOOLS.mupdf_display_errors, pymupdf.TOOLS.mupdf_display_errors())
+        pymupdf.TOOLS.mupdf_display_errors(False)
+        path, locked, cut = self.report(pages=8), self.dir / "locked.pdf", self.dir / "cut.pdf"
+        data = path.read_bytes()
+        for end in (data.rfind(b"/Type/Page/") + 14, data.rfind(b"endobj", 0, data.rfind(b"/Type/Page/"))):   # inside an object, between two
+            cut.write_bytes(data[:end])
+            doc = self.pdf("repair", cut)
+            found = [int(p.get_text().split()[1]) for p in doc]
+            self.assertEqual(found, list(range(1, len(doc) + 1)))
+            self.assertIn(f"{len(doc)} pages recovered, but these could not be read: {', '.join(map(str, range(len(doc) + 1, 9)))}", self.job.notes[0])
+        pymupdf.open(path).save(locked, deflate=True, **AES)
+        cut.write_bytes(locked.read_bytes()[:-400])
+        with self.assertRaises(ToolError):   # the key is lost, so every page would be empty
+            self.run_tool("repair", cut)
+
     def test_grayscale_and_flatten(self):
         page = self.pdf("grayscale", self.report())[0]
         pix = page.get_pixmap()
