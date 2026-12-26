@@ -286,7 +286,7 @@ class EditPage(ToolCase):
                 edit.fill(page, next(page.widgets()).xref, f"{text} answer")
             for n in (1, 2):
                 doc[0].insert_link({"kind": pymupdf.LINK_GOTO, "from": pymupdf.Rect(72, 90 * n, 100, 90 * n + 10), "page": n, "to": pymupdf.Point(0, 0)})
-            doc.set_toc([[1, "Part", 2], [2, "Secret", 2], [2, "Three", 3], [1, "Secret end", 2]])
+            doc.set_toc([[1, "Part", -1], [2, "Secret", 2], [2, "Three", 3], [1, "Secret end", 2]])
             doc.embfile_add("list.txt", b"-")
             root, sheets = doc.pdf_catalog(), [p.xref for p in doc]
             tree, part, *tags = [doc.get_new_xref() for _ in range(5)]
@@ -312,6 +312,7 @@ class EditPage(ToolCase):
             doc, secrets = saved(doc)
             self.assertEqual((words(doc), secrets, doc.embfile_names()), (order, 0, files))
             self.assertEqual([t[:2] for t in doc.get_toc()], [[1, "Part"], [2, "Three"]])
+            self.assertNotIn("color", doc.get_toc(False)[0][3])   # not grayed out: it never led to a page
             self.assertEqual([k["page"] for k in doc[order.index("One")].get_links()], [order.index("Three")])
             self.assertEqual(next(doc[0].widgets()).field_value, f"{order[0]} answer")
             self.assertTrue(doc.is_form_pdf)

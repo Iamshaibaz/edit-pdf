@@ -45,7 +45,7 @@ def _bare(words):
     return {" ".join(w.split()).strip(punctuation).lower() or w for w in words}
 
 
-def _find(doc, xref, *names):
+def find(doc, xref, *names):
     """Where to read and write keys of an inner list: (object that holds it, path inside that object)."""
     path = ""
     for name in names:
@@ -71,10 +71,10 @@ def forget(page, words):
         if new != old:
             doc.update_stream(x, new)
     for at in {page.xref} | forms:
-        x, path = _find(doc, at, "Resources", "Properties")
+        x, path = find(doc, at, "Resources", "Properties")
         lists = doc.xref_get_key(x, path[:-1])[1] if path else doc.xref_object(x, compressed=True)
         for name in re.findall(r"/([^\s/<>()\[\]{}%]+)\s*(?:<<|\d+ \d+ R)", lists):
-            own, inside = _find(doc, x, *path.split("/")[:-1], name)
+            own, inside = find(doc, x, *path.split("/")[:-1], name)
             for key in KEYS:
                 kind, said = doc.xref_get_key(own, inside + key)
                 if kind == "string" and (name in empty or _holds(said, words)):

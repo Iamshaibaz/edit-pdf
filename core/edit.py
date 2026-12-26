@@ -95,7 +95,7 @@ def whiteout(page, rect):
 def refs(doc, xref, key):
     """The numbers of the objects a key names, such as a field's /Kids."""
     kind, value = doc.xref_get_key(xref, key)
-    if kind == "xref" and key in ("Kids", "Annots"):
+    if kind == "xref" and key.split("/")[-1] in ("Kids", "Annots", "Fields"):
         value = doc.xref_object(int(value.split()[0]), compressed=True)
     return [int(n) for n in re.findall(r"(\d+) \d+ R", value)]
 
@@ -331,10 +331,9 @@ def arrange(doc, order):
     out = set(range(len(doc))) - set(order)
     kept = {doc.page_xref(n) for n in order}
     kept |= {x for page in kept for x in refs(doc, page, "Annots")}   # one object can be used on several pages
-    gone = {x for n in out for x in (doc.page_xref(n), *(a[0] for a in doc[n].annot_xrefs()))} - kept - {0}
+    gone = {x for n in out for x in (doc.page_xref(n), *refs(doc, doc.page_xref(n), "Annots"))} - kept
     if out:
-        for n in out:
-            drop_fields(doc[n], lambda w: w.xref not in kept)
+        _drop_answers(doc, gone)
         _drop_bookmarks(doc, out)
         doc._remove_links_to(out)
     reorder(doc, order)
@@ -359,20 +358,60 @@ def reorder(doc, order):
     doc._reset_page_refs()
 
 
+def _drop_answers(doc, gone):
+    """Take the boxes that are gone out of the form, and every field that has none left. Its number joins them."""
+    x, path = spoken.find(doc, doc.pdf_catalog(), "AcroForm")
+    seen, taken = set(), []
+
+    def stay(at, key):
+        fields = refs(doc, at, key)
+        left = [f for f in fields if holds(f)]
+        if len(left) < len(fields):
+            taken.append(at)
+            doc.xref_set_key(at, key, f"[{' '.join(f'{f} 0 R' for f in left)}]")
+        return left or not fields
+
+    def holds(field):
+        if field not in seen and field not in gone:
+            seen.add(field)
+            if not stay(field, "Kids"):
+                gone.add(field)
+        return field not in gone
+    stay(x, path + "Fields")
+    if taken:   # some forms hold a second copy of every answer
+        doc.xref_set_key(x, path + "XFA", "null")
+
+
 def _drop_bookmarks(doc, out):
     """Take away the bookmarks of these pages, except where others below them stay."""
-    toc = list(zip(doc.get_toc(), doc.get_outline_xrefs()))
-    for ((level, _, page, *_), x), after in reversed(list(zip(toc, [t[0][0] for t in toc[1:]] + [0]))):
-        if page - 1 not in out and (page > 0 or after <= level):   # a heading may only group those below it
+    top = refs(doc, doc.pdf_catalog(), "Outlines")
+    items, path, below = [], top, {}   # below: what stays under each
+    for (level, _, page, *_), x in zip(doc.get_toc(), doc.get_outline_xrefs()):
+        path = path[:level]
+        items.append((x, page, path[-1]))
+        path.append(x)
+    groups = {up for *_, up in items}
+    for x, page, up in reversed(items):
+        if page - 1 in out or page < 1 and x in groups:   # a heading may only group those below it
+            if x not in below:
+                continue
+            if page > 0:
+                doc._remove_toc_item(x)
+        below.setdefault(up, []).insert(0, x)
+    if len(items) == sum(map(len, below.values())):
+        return
+    shown = {}
+    for up in [x for x, *_ in reversed(items) if x in groups] + top:
+        inner = below.get(up)
+        if not inner:
+            for key in ("First", "Last", "Count"):
+                doc.xref_set_key(up, key, "null")
             continue
-        up, before, below = (refs(doc, x, key) for key in ("Parent", "Prev", "Next"))
-        if refs(doc, x, "First") or not up:
-            doc._remove_toc_item(x)
-            continue
-        for at, key, to in ((before or up, "Next" if before else "First", below), (below or up, "Prev" if below else "Last", before)):
-            doc.xref_set_key(at[0], key, f"{to[0]} 0 R" if to else "null")
-        while up:   # how many are unfolded below; less than none means folded
-            count = int(doc.xref_get_key(up[0], "Count")[1].replace("null", "0"))
-            if count:
-                doc.xref_set_key(up[0], "Count", str(count - 1 if count > 0 else count + 1))
-            up = refs(doc, up[0], "Parent") if count > 0 else []
+        for x, before, after in zip(inner, [0, *inner], [*inner[1:], 0]):
+            for key, to in (("Prev", before), ("Next", after)):
+                doc.xref_set_key(x, key, f"{to} 0 R" if to else "null")
+        doc.xref_set_key(up, "First", f"{inner[0]} 0 R")
+        doc.xref_set_key(up, "Last", f"{inner[-1]} 0 R")
+        count, folded = len(inner) + sum(shown.get(x, 0) for x in inner), doc.xref_get_key(up, "Count")[1].startswith("-")
+        doc.xref_set_key(up, "Count", str(-count if folded else count))
+        shown[up] = 0 if folded else count
