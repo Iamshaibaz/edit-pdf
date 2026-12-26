@@ -24,7 +24,7 @@ def merge(job):
     from .to_pdf import convert
     if len(job.files) < 2:
         raise ToolError("Add at least two files to merge.")
-    out, toc = pymupdf.open(), []
+    out, toc, layered = pymupdf.open(), [], False
     for n, path in enumerate(job.files):
         job.progress(n / len(job.files), path.name)
         if is_pdf(path):
@@ -35,13 +35,14 @@ def merge(job):
         else:
             doc = pymupdf.open(convert(job, path))
         start = len(out)
-        layers.mark(doc)
+        layered |= layers.mark(doc)
         out.insert_pdf(doc)
         named = job.get("bookmarks", True)
         if named:
             toc.append([1, path.stem, start + 1])
         toc += [[lv + named, title, page + start] for lv, title, page in _bookmarks(doc)]
-    layers.keep(out)
+    if layered:
+        layers.keep(out)
     out.set_toc(toc)
     job.save(out, job.out(job.files[0].with_name("Merged.pdf")))
 
@@ -124,8 +125,7 @@ def resize(job):
         if doc.locked:
             job.note("The resized PDF has no password; use Protect PDF to add one.")
         _bake(doc)
-        layers.mark(doc)
-        out, spots = pymupdf.open(), []
+        out, spots, layered = pymupdf.open(), [], layers.mark(doc)
         for page in doc:
             w, h = SIZES[job["size"]]
             if job["direction"] == "landscape" or job["direction"] == "auto" and page.rect.width > page.rect.height:
@@ -151,7 +151,8 @@ def resize(job):
                 if len(box) == 4 and not layers.REF.search(action):
                     new.insert_link({"kind": pymupdf.LINK_URI, "from": pymupdf.Rect(box) * page.transformation_matrix * spot, "uri": "-"})
                     out.xref_set_key(new.annot_xrefs()[-1][0], "A", action)
-        layers.keep(out)
+        if layered:
+            layers.keep(out)
         out.set_toc(doc.get_toc())
         out.set_metadata(doc.metadata)
         job.save(out, job.out(path, f" - {job['size']}"))
@@ -683,8 +684,7 @@ def compare(job):
     if len(job.files) != 2:
         raise ToolError("Choose exactly two PDFs: the old one first, then the new one.")
     old, new = (job.open(f) for f in job.files)
-    for doc in (old, new):
-        layers.mark(doc)
+    layered = [layers.mark(doc) for doc in (old, new)]
     out, changes = pymupdf.open(), 0
     a, b = ([(w[4], n, pymupdf.Rect(w[:4])) for n, page in enumerate(d)
              for w in upright(page).get_text("words", sort=True)] for d in (old, new))
@@ -719,7 +719,8 @@ def compare(job):
                 sheet.draw_rect(box + (x, 30, x, 30), color=None, fill=tint, fill_opacity=0.35)
     if pictures:
         job.note(f"{pictures} pages are pictures without text and could not be compared. Run OCR PDF on them first.")
-    layers.keep(out)
+    if any(layered):
+        layers.keep(out)
     job.save(out, job.out(job.files[1], " - compared"))
     job.note(f"{changes} differences found: removed words are red on the left, added words green on the right."
              if changes else "The text of both files is the same.")

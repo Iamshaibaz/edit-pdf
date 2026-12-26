@@ -20,7 +20,7 @@ def shown(doc):
 
 
 def mark(doc):
-    """Note on each layer whether it shows, before its page is copied. Returns whether there are any."""
+    """Note on each layer whether it shows, before its page is copied. Returns whether there are any, and keep() is needed."""
     state = shown(doc)
     auto = REF.findall(doc.xref_get_key(doc.pdf_catalog(), "OCProperties/D/AS")[1]) if state else ()
     for x, on in state.items():
