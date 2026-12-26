@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e6eef9"/></linearGradient>
+    <linearGradient id="light" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5db2ff"/><stop offset="1" stop-color="#3b9bff"/></linearGradient>
+    <linearGradient id="main" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2589f5"/><stop offset="1" stop-color="#0a71e6"/></linearGradient>
+    <linearGradient id="dark" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0c62cb"/><stop offset="1" stop-color="#0750b0"/></linearGradient>
+  </defs>
+  <!-- the page -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#paper)"/>
+  <g fill="#c3cfdf">
+    <rect x="212" y="236" width="372" height="40" rx="20"/>
+    <rect x="212" y="334" width="274" height="40" rx="20"/>
+    <rect x="212" y="432" width="176" height="40" rx="20"/>
+  </g>
+  <!-- the line it has just drawn -->
+  <path d="M300 798C380 766 452 836 532 800S676 772 770 800" fill="none" stroke="#0a71e6" stroke-width="40" stroke-linecap="round"/>
+  <!-- the pencil, pointing down and then turned -->
+  <path d="M-92-374q0-36 36-36H56q36 0 36 36v554L0 412-92 180z" transform="translate(566 500) rotate(45) scale(.92)" fill="#0b2a5b" opacity=".13"/>
+  <g transform="translate(550 474) rotate(45) scale(.92)">
+    <path d="M-92 180L0 412 92 180z" fill="#f4d7a8"/>
+    <path d="M34 180h58L0 412z" fill="#e3bd86"/>
+    <path d="M-92 180h58L0 412z" fill="#fbe6c4"/>
+    <path d="M-35 324Q0 306 35 324L9 394Q0 414-9 394z" fill="#0750b0"/>
+    <path d="M-92-330h58v532q-29 30-58-4z" fill="url(#light)"/>
+    <path d="M-34-330h68v532q-34 34-68 0z" fill="url(#main)"/>
+    <path d="M34-330h58v528q-29 34-58 4z" fill="url(#dark)"/>
+    <path d="M-92-350h184v34h-184z" fill="#ffffff"/>
+    <path d="M-92-350v-24q0-36 36-36H56q36 0 36 36v24z" fill="#0750b0"/>
+  </g>
+</svg>
