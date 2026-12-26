@@ -34,7 +34,22 @@ def open_pdf(path, password="", data=None):
         raise NeedPassword(path, wrong=bool(password))
     if len(doc) == 0:
         raise ValueError(f"{Path(path).name} has no pages.")
+    _number_notes(doc)
     return doc
+
+
+def _number_notes(doc):
+    """Some programs write notes, links and form boxes straight into the list of a page. All else here finds them by number."""
+    mu, pdf = pymupdf.mupdf, pymupdf._as_pdf_document(doc)
+    for n in range(len(doc)):
+        try:
+            notes = mu.pdf_dict_gets(mu.pdf_lookup_page_obj(pdf, n), "Annots")
+        except mu.FzErrorBase:   # a damaged page
+            continue
+        for k in range(mu.pdf_array_len(notes)):
+            note = mu.pdf_array_get(notes, k)
+            if mu.pdf_is_dict(note) and not mu.pdf_is_indirect(note):
+                mu.pdf_array_put(notes, k, mu.pdf_add_object(pdf, note))
 
 
 def write_file(path, data):

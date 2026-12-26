@@ -116,6 +116,22 @@ class Organize(ToolCase):
                     self.assertIn("Visible", doc[0].get_textbox(link["from"] + (-1, -1, 1, 1)))
 
 
+    def test_notes_written_into_the_page_itself(self):
+        """Most programs give each note, link and form box a number of its own, but not all."""
+        doc = pymupdf.open()
+        doc.new_page().insert_text((72, 100), "Alice")
+        doc.new_page()
+        doc.xref_set_key(doc.page_xref(0), "Annots", "[<</Type/Annot/Subtype/Link/Rect[72 700 90 720]/A<</S/URI/URI(https://example.com/)>>>>"
+                         "<</Type/Annot/Subtype/Square/C[1 0 0]/Rect[72 600 90 620]/Contents(Alice)>>"
+                         "<</Type/Annot/Subtype/Widget/FT/Tx/T(a)/V(Alice)/Rect[72 500 90 520]/DA(/Helv 12 Tf 0 g)>>]")
+        path = self.dir / "inline.pdf"
+        doc.save(path)
+        for tool, options in (("grayscale", {}), ("flatten", {}), ("resize", {}), ("remove", {"pages": "2"}), ("extract", {"pages": "1"}), ("redact", {"words": "Alice"})):
+            page = self.pdf(tool, path, **options)[0]
+            self.assertEqual([k["uri"] for k in page.get_links()], ["https://example.com/"], tool)
+            self.assertEqual("Alice" in page.get_text(), tool != "redact")
+
+
 class Optimize(ToolCase):
     def test_compress(self):
         doc = pymupdf.open()
