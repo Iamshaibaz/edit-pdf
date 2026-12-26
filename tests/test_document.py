@@ -3,6 +3,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import pymupdf
 
@@ -142,6 +143,21 @@ class Document(unittest.TestCase):
         self.assertFalse(f.replaced)
         f.save()
         self.assertEqual(len(PdfFile.open(self.path).doc), 2)
+
+    def test_changes_to_a_very_large_file(self):
+        real = pymupdf.open
+
+        def careful(*args):   # MuPDF ends the app on 2 GB in memory
+            self.assertEqual(len(args), 1)
+            return real(*args)
+        with mock.patch("core.document.BIG", 1), mock.patch.object(pymupdf, "open", careful):
+            f = PdfFile.open(self.path, "user")
+            data = f.begin()
+            f.doc = textedit.replace_line(data, 0, textedit.page_lines(f.doc[0])[0], "hello there", "user").doc
+            f.save()
+            f.undo()
+            self.assertEqual(f.doc[0].get_text().strip(), "hello world")
+            self.assertEqual(PdfFile.open(self.path, "user").doc[0].get_text().strip(), "hello there")
 
     def test_copy_of_a_damaged_file_is_sound(self):
         doc = pymupdf.open()

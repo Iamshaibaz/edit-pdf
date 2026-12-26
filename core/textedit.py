@@ -16,6 +16,7 @@ import pymupdf
 from fontTools.ttLib import TTFont
 
 from . import spoken
+from .document import open_data
 from .draw import for_writer, unit
 from .fonts import COMPLEX, FAMILIES, installed_font, with_letter_table
 from .upright import settle
@@ -298,17 +299,10 @@ def room_for(page, line, lines):
 
 def replace_line(snapshot, page_no, line, new, password=""):
     """Return a Result holding an edited copy of the PDF bytes `snapshot`."""
-
-    def load():
-        doc = pymupdf.open("pdf", snapshot)
-        if doc.needs_pass:
-            doc.authenticate(password)
-        return doc
-
     new = re.sub(r"[\r\n\t]+", " ", new).translate(PLAIN)
     if new == line.text:
         raise EditError("The text was not changed.")
-    src = load()
+    src = open_data(snapshot, password)
     page = src[page_no]
     lines = page_lines(page)
     line = next((o for o in lines if o.text == line.text
@@ -425,7 +419,7 @@ def replace_line(snapshot, page_no, line, new, password=""):
         if abs(x - old[-tail].x) < 0.05:
             stop, placed = len(old) - tail, placed[:-tail]
 
-    doc = load()
+    doc = open_data(snapshot, password)
     if not remove_letters(doc[page_no], line, start, stop):
         raise EditError("This text is built in an unusual way and can't be edited safely. "
                         "Nothing was changed.")

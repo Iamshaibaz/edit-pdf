@@ -38,6 +38,20 @@ def open_pdf(path, password="", data=None):
     return doc
 
 
+def open_data(data, password=""):
+    """Open a PDF that was made here and is in memory. A very large one goes by way of a file."""
+    if len(data) < BIG:
+        doc = pymupdf.open("pdf", data)
+    else:
+        with tempfile.NamedTemporaryFile(prefix="edit-pdf-", suffix=".pdf") as f:   # gone at once, but readable while it is open
+            f.write(data)
+            f.flush()
+            doc = pymupdf.open(f.name)
+    if doc.needs_pass:
+        doc.authenticate(password)
+    return doc
+
+
 def _number_notes(doc):
     """Some programs write notes, links and form boxes straight into the list of a page. All else here finds them by number."""
     mu, pdf = pymupdf.mupdf, pymupdf._as_pdf_document(doc)
@@ -108,10 +122,7 @@ class PdfFile:
         return self.doc.tobytes(encryption=KEEP)
 
     def load(self, data):
-        doc = pymupdf.open("pdf", data)
-        if doc.needs_pass:
-            doc.authenticate(self.password)
-        return doc
+        return open_data(data, self.password)
 
     @property
     def dirty(self):
@@ -170,8 +181,7 @@ class PdfFile:
             data = self._data
         else:
             # Tidying up gives everything a new number, and the window still knows the selected note by its old one.
-            # So a copy is tidied, unless it is too big for that.
-            data = self.snapshot()
-            data = (self.load(data) if len(data) < BIG else self.doc).tobytes(garbage=3, deflate=True, encryption=KEEP)
+            # So a copy is tidied.
+            data = self.load(self.snapshot()).tobytes(garbage=3, deflate=True, encryption=KEEP)
         write_file(path, data)
         self.path, self._saved, self._data = path, self._state, data
