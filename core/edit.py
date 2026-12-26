@@ -321,18 +321,41 @@ def move_pages(doc, pages, before):
 
 
 def copy_page(doc, n, to):
-    """Copy a page to the place `to`, or to the end when that is -1. PyMuPDF doesn't tell the form about the new boxes."""
-    doc.fullcopy_page(n, to)
-    page, new = doc.page_xref(to % len(doc)), {}
-    x, path = spoken.find(doc, doc.pdf_catalog(), "AcroForm")
-    for box in refs(doc, page, "Annots"):
-        if doc.xref_get_key(box, "Subtype")[1] == "/Widget":
-            doc.xref_set_key(box, "P", f"{page} 0 R")   # saving would make one box of two that are the same
-            up = refs(doc, box, "Parent")
-            new.setdefault((up[0], "Kids") if up else (x, path + "Fields"), []).append(box)
-    for (at, key), boxes in new.items():   # once for each list, which can be very long
-        if listed := refs(doc, at, key):
-            doc.xref_set_key(at, key, f"[{' '.join(f'{b} 0 R' for b in dict.fromkeys([*listed, *boxes]))}]")
+    """Put a copy of page n at `to`, further down. PyMuPDF leaves out the replies to notes and doesn't tell the form about its new boxes."""
+    doc.fullcopy_page(n, to if to < len(doc) else -1)
+    page = doc.page_xref(to)
+    old = [x for x in refs(doc, doc.page_xref(n), "Annots") if doc.xref_get_key(x, "Subtype")[1] != "/Popup"]
+    replies = [x for x in old if doc.xref_get_key(x, "IRT")[0] != "null"]
+    twin = dict(zip((x for x in old if x not in replies), refs(doc, page, "Annots")))
+    _copy_fields(doc, page, [x for x in twin.values() if doc.xref_get_key(x, "Subtype")[1] == "/Widget"])
+    twin |= {x: doc.get_new_xref() for x in replies}
+    for x in replies:
+        doc.update_object(twin[x], doc.xref_object(x))
+        first = refs(doc, x, "IRT")
+        for key, value in (("IRT", f"{twin.get(*first, *first)} 0 R" if first else "null"), ("P", f"{page} 0 R"), ("Popup", "null")):
+            doc.xref_set_key(twin[x], key, value)
+    if replies:
+        doc.xref_set_key(page, "Annots", f"[{' '.join(f'{x} 0 R' for x in twin.values())}]")
+
+
+def _copy_fields(doc, page, boxes):
+    """Add the boxes of a copied page to the form, or deleting the first page would take their answers along."""
+    fields, new = {}, {}   # new: what to add to the list of each parent; None is the form itself
+    for x in boxes:
+        doc.xref_set_key(x, "P", f"{page} 0 R")   # saving would make one box of two that are the same
+        up = next(iter(refs(doc, x, "Parent")), None)
+        (fields if up and doc.xref_get_key(x, "T")[0] == "null" else new).setdefault(up, []).append(x)
+    for old, kids in fields.items():   # the parent has the name and the answer: a copy of it lets each page be filled on its own
+        x = doc.get_new_xref()
+        doc.update_object(x, doc.xref_object(old))
+        doc.xref_set_key(x, "Kids", f"[{' '.join(f'{k} 0 R' for k in kids)}]")
+        for k in kids:
+            doc.xref_set_key(k, "Parent", f"{x} 0 R")
+        new.setdefault(next(iter(refs(doc, old, "Parent")), None), []).append(x)
+    form, path = spoken.find(doc, doc.pdf_catalog(), "AcroForm")
+    for up, more in new.items():
+        at, key = (up, "Kids") if up else (form, path + "Fields")
+        doc.xref_set_key(at, key, f"[{' '.join(f'{k} 0 R' for k in refs(doc, at, key) + more)}]")
 
 
 def delete_pages(doc, pages):

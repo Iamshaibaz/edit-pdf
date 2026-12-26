@@ -250,46 +250,55 @@ class EditPage(ToolCase):
         edit.fill(doc[0], boxes[0], "Asha Rao")
         self.assertEqual([p.get_text().strip() for p in pymupdf.open("pdf", doc.tobytes())], ["Asha Rao"] * 2)
 
-    def test_answers_stay_on_the_copy_of_a_page(self):
+    def test_round_buttons_shown_on_two_pages(self):
         doc = pymupdf.open()
-        edit.add_field(doc.new_page(), "text", (72, 72, 272, 92))
-        box, field = next(doc[0].widgets()).xref, doc.get_new_xref()
-        doc.update_object(field, f"<</FT/Tx/T(name)/V(Old name)/Kids[{box} 0 R]>>")
-        doc.xref_set_key(box, "T", "null")
-        doc.xref_set_key(box, "Parent", f"{field} 0 R")
-        doc.xref_set_key(doc.pdf_catalog(), "AcroForm/Fields", f"[{field} 0 R]")
-        edit.copy_page(doc, 0, -1)
-        edit.fill(doc[1], next(doc[1].widgets()).xref, "Asha")
-        edit.delete_pages(doc, [0])
-        doc = pymupdf.open("pdf", doc.tobytes(garbage=3))
-        self.assertEqual([(w.field_name, w.field_value) for w in doc[0].widgets()], [("name", "Asha")])
-
-    def test_round_buttons_on_the_copy_of_a_page(self):
-        doc = pymupdf.open()
-        page = doc.new_page()
-        field, look, *boxes = (doc.get_new_xref() for _ in range(4))
+        field, look = doc.get_new_xref(), doc.get_new_xref()
         doc.update_object(look, "<</Type/XObject/Subtype/Form/BBox[0 0 20 20]>>")
         doc.update_stream(look, b"0 0 20 20 re f")
-        for n, x in enumerate(boxes):
-            doc.update_object(x, f"<</Type/Annot/Subtype/Widget/Rect[72 {600 + 40 * n} 92 {620 + 40 * n}]/Parent {field} 0 R/P {page.xref} 0 R/AS/Off"
-                                 f"/AP<</N<</o{n} {look} 0 R/Off {look} 0 R>>>>>>")
-        kids = f"[{boxes[0]} 0 R {boxes[1]} 0 R]"
-        doc.update_object(field, f"<</FT/Btn/Ff 49152/T(pick)/Kids{kids}>>")
-        doc.xref_set_key(page.xref, "Annots", kids)
+        pages = []
+        for sheet in range(2):
+            page, boxes = doc.new_page().xref, [doc.get_new_xref() for _ in range(2)]
+            for n, x in enumerate(boxes):
+                doc.update_object(x, f"<</Type/Annot/Subtype/Widget/Rect[72 {600 + 40 * n} 92 {620 + 40 * n}]/Parent {field} 0 R/P {page} 0 R/AS/Off"
+                                     f"/AP<</N<</o{n} {look} 0 R/Off {look} 0 R>>>>>>")
+            doc.xref_set_key(page, "Annots", f"[{boxes[0]} 0 R {boxes[1]} 0 R]")
+            pages.append(boxes)
+        doc.update_object(field, f"<</FT/Btn/Ff 49152/T(pick)/Kids[{' '.join(f'{x} 0 R' for x in pages[0] + pages[1])}]>>")
         doc.xref_set_key(doc.pdf_catalog(), "AcroForm", f"<</Fields[{field} 0 R]>>")
-        edit.copy_page(doc, 0, -1)
-        doc = pymupdf.open("pdf", doc.tobytes(garbage=3))
         for sheet, n in ((1, 1), (0, 0)):
-            edit.fill(doc[sheet], edit.refs(doc, doc.page_xref(sheet), "Annots")[n], True)
-            for page in doc:
-                self.assertEqual([edit.ticked(doc, x) for x in edit.refs(doc, page.xref, "Annots")], [n == 0, n == 1])
+            edit.fill(doc[sheet], pages[sheet][n], True)
+            for boxes in pages:
+                self.assertEqual([edit.ticked(doc, x) for x in boxes], [n == 0, n == 1])
 
     def test_own_fields_stay_apart_on_the_copy_of_a_page(self):
         doc = pymupdf.open()
         edit.add_field(doc.new_page(), "text", (72, 72, 272, 92))
-        edit.copy_page(doc, 0, -1)
+        edit.copy_page(doc, 0, 1)
         doc = pymupdf.open("pdf", doc.tobytes(garbage=3))
         self.assertNotEqual(*(next(page.widgets()).xref for page in doc))
+
+    def test_copy_of_a_page_stands_alone(self):
+        doc = pymupdf.open()
+        page, field = doc.new_page(), doc.get_new_xref()
+        edit.add_field(page, "text", (100, 100, 300, 120))
+        box = next(page.widgets()).xref
+        edit.fill(page, box, "Asha")
+        doc.update_object(field, f"<</FT/Tx/T(who)/V(Asha)/Kids[{box} 0 R]>>")
+        for key, value in (("T", "null"), ("V", "null"), ("Parent", f"{field} 0 R")):
+            doc.xref_set_key(box, key, value)
+        doc.xref_set_key(doc.pdf_catalog(), "AcroForm/Fields", f"[{field} 0 R]")
+        edit.add_note(page, (72, 72), "Why?")
+        note = page.add_text_annot((72, 72), "Because")
+        doc.xref_set_key(note.xref, "IRT", f"{next(page.annots()).xref} 0 R")
+        edit.copy_page(doc, 0, 1)
+        edit.fill(doc[1], next(doc[1].widgets()).xref, "Ravi")
+        self.assertEqual([next(p.widgets()).field_value for p in doc], ["Asha", "Ravi"])
+        edit.delete_pages(doc, [0])
+        doc = pymupdf.open("pdf", doc.tobytes(garbage=3))
+        self.assertEqual([(w.field_name, w.field_value) for w in doc[0].widgets()], [("who", "Ravi")])
+        first, reply = doc[0].annots()
+        self.assertEqual((first.info["content"], reply.info["content"]), ("Why?", "Because"))
+        self.assertEqual(doc.xref_get_key(reply.xref, "IRT"), ("xref", f"{first.xref} 0 R"))
 
     def test_choice_shows_its_words_and_keeps_its_code(self):
         page = self.page()
