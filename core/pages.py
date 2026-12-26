@@ -269,7 +269,6 @@ def ocr_page(page, language, force=False):
         writer.append(draw.for_writer(page, (x0, y1 - (y1 - y0) * 0.2)), word + " ", font=font, fontsize=min(size, (y1 - y0) * 2) / draw.unit(page))
         count += 1
     if count:
-        page.wrap_contents()   # as in draw.text_at()
         writer.write_text(page, render_mode=3)
     return count
 

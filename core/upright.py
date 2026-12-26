@@ -37,6 +37,7 @@ def settle(page):
 
 def upright(page):
     settle(page)
+    page.wrap_contents()   # browsers leave their own scale on at the end of a page
     turn, doc = page.rotation, page.parent
     if not turn:
         return page
@@ -45,7 +46,6 @@ def upright(page):
     boxes |= {"MediaBox": whole, "CropBox": (crop.x0, whole.y1 - crop.y1, crop.x1, whole.y1 - crop.y0)}
     move = pymupdf.Matrix(*{90: (0, -1, 1, 0, -whole.y0, whole.x1), 180: (-1, 0, 0, -1, whole.x1, whole.y1),
                             270: (0, 1, -1, 0, whole.y1, -whole.x0)}[turn])
-    page.wrap_contents()
     pymupdf.TOOLS._insert_contents(page, f"q\n{_text(move)} cm\n".encode(), False)
     pymupdf.TOOLS._insert_contents(page, b"\nQ\n", True)
     for name, box in boxes.items():
