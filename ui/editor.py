@@ -515,6 +515,8 @@ class Editor(QWidget):
 
     # ---- pages ----
     def organize(self, on):
+        if on and not self.canvas.finish():
+            return
         self.organizing = on
         if on:
             self.set_tool("select")
@@ -608,8 +610,8 @@ class Editor(QWidget):
     def insert_blank(self):
         after = self.grid.pages()[-1]
         r = self.file.doc[after].rect
-        self.change(lambda doc: doc.new_page(after + 1, r.width, r.height))
-        self.canvas.go_to(after + 1)
+        if self.change(lambda doc: doc.new_page(after + 1, r.width, r.height)):
+            self.canvas.go_to(after + 1)
 
     def insert_file(self):
         path, _ = QFileDialog.getOpenFileName(self, "Add pages from", "", "PDF and pictures (*.pdf *.png *.jpg *.jpeg *.webp *.tif *.tiff *.heic)")

@@ -800,6 +800,7 @@ class Canvas(QGraphicsView):
         if not box:
             return
         text = box.toPlainText() if isinstance(box, QTextEdit) else box.text()
+        box.blockSignals(True)   # it may lose the focus only later, when another one is open
         box.hide()
         box.deleteLater()
         # The click that ends typing arrives right after this; it should do nothing more.
@@ -862,7 +863,7 @@ class Canvas(QGraphicsView):
 
     def restyle(self):
         """The text options changed while typing."""
-        if self.box and self.tool == "text":
+        if isinstance(self.box, TextBox) and self.tool == "text":   # not a refused line, which stays open
             text, (n, rect) = self.box.toPlainText(), (self.box_page, self.box_rect)
             self.box_keep = lambda _: None
             self._box_done()

@@ -154,10 +154,12 @@ class Ui(ToolCase):
         self.key(Qt.Key_Return)
         self.assertIn("too long", self.w.toast.text.text())
         self.assertTrue(self.e.file.can_redo)
-        for leave in (self.e.save, self.e.undo, self.e.redo, self.e.delete_pages, self.e.extract, self.w.go_home, lambda: self.click(0, 450, 700)):
+        for leave in (self.e.save, self.e.undo, self.e.redo, self.e.delete_pages, self.e.insert_blank, self.e.extract, self.w.go_home,
+                      lambda: self.click(0, 450, 700), lambda: self.e.organize(True), lambda: self.w.open_tool("merge"),
+                      lambda: (self.c.hide(), self.e.delete_pages(), self.c.show()), self.w.tools.back.emit, lambda: self.e.set_tool("text"), self.c.restyle):
             with mock.patch.object(QFileDialog, "getSaveFileName", lambda *a: self.fail("asked where to save")):
                 leave()
-            self.assertEqual(self.c.box and self.c.box.text(), long)
+            self.assertEqual((self.c.box and self.c.box.text(), self.c.current), (long, 0))
         self.assertEqual((len(self.doc()), self.doc()[0].rotation, self.w.stack.currentWidget()), (3, 0, self.e))
         self.key(Qt.Key_Escape)
         self.assertIsNone(self.c.box)
