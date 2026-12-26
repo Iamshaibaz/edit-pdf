@@ -415,6 +415,16 @@ class Ai(ToolCase):
         with self.assertRaisesRegex(ToolError, "no words that can be translated"):
             self.run_tool("translate", self.dir / "scan.pdf", server=self.url)
 
+    def test_translate_leaves_form_answers_alone(self):
+        doc = pymupdf.open(self.report(pages=1))
+        field = pymupdf.Widget()
+        field.field_name, field.field_type, field.field_value = "name", pymupdf.PDF_WIDGET_TYPE_TEXT, "Chapter Smith"
+        field.rect = pymupdf.Rect(72, 600, 300, 620)
+        doc[0].add_widget(field)
+        doc.save(self.dir / "form.pdf")
+        page = self.pdf("translate", self.dir / "form.pdf", server=self.url)[0]
+        self.assertEqual(page.get_text().count("Smith"), 1)
+
     def test_table_cells_are_translated_one_by_one(self):
         doc = pymupdf.open()
         doc.new_page().insert_htmlbox((50, 50, 400, 200), "<table><tr><td>Month name</td><td>Bugs found</td></tr></table>",

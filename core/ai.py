@@ -258,15 +258,17 @@ def translate(job):
         for page in doc:
             upright(page)
             job.progress(page.number / len(doc), f"Translating page {page.number + 1} of {len(doc)}")
+            # Answers in a form and words in a note lie on top of the page; a translation would only shine through below them.
+            above = [a.rect for a in (*page.widgets(), *page.annots(types=(pymupdf.PDF_ANNOT_FREE_TEXT, pymupdf.PDF_ANNOT_STAMP)))]
             todo = [t for b in page.get_text("dict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE)["blocks"]
-                    for t in _pieces(b.get("lines", []))]
+                    for t in _pieces(b.get("lines", [])) if not any((t[0].tl + t[0].br) / 2 in a for a in above)]
             new = []
             for k in range(0, len(todo), 12):
                 new += _translate([t[1] for t in todo[k:k + 12]], language, server, model)
             sent += len(todo)
             if todo:
                 _clear(page, [ln for t in todo for ln in t[3]])
-            elif any(abs(pymupdf.Rect(i["bbox"]) & page.rect) > abs(page.rect) / 2 for i in page.get_image_info()):
+            elif sum(abs(pymupdf.Rect(i["bbox"]) & page.rect) for i in page.get_image_info()) > abs(page.rect) / 2:   # some scans come in strips
                 pictures.append(str(page.number + 1))
             for (box, _, look, lines), text in zip(todo, new):
                 free = min([o[0].x0 - 4 for o in todo if o[0].x0 > box.x1 and o[0].y0 < box.y1 and o[0].y1 > box.y0]
