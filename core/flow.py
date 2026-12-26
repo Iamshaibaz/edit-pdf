@@ -234,10 +234,41 @@ def read_page(page, pictures=True):
         for inside, lines in groupby(b["lines"], lambda line: "inside" in line):
             if not inside:   # words close to a table often share a block with its rows
                 items += _paragraphs(lines, left, right, links)
+    if pictures:
+        taken = [(i.box, isinstance(i, Table)) for i in items if not isinstance(i, Para)]
+        items += _drawn(page, taken, [line for b in texts for line in b["lines"]])
     width = page.rect.width
     column = _by_column([i.box for i in items], width, _from_right(_words(texts))) if _columns(texts, width) else None
     items.sort(key=lambda i: column(i.box) if column else (round(i.box.y0), i.box.x0))
     return _join_rows(items, left)
+
+
+def _drawn(page, taken, lines):
+    """Charts, diagrams and drawn logos, as pictures. Rules, frames and boxes around words are none."""
+    paths = [d for d in page.get_drawings() if abs(d["rect"]) < 0.8 * abs(page.rect)]
+    if len(paths) > 2000:   # such as a map; sorting it out would take minutes
+        return []
+    lines, found = [pymupdf.Rect(line["bbox"]) for line in lines], []
+    for box in sorted(page.cluster_drawings(drawings=paths), key=lambda r: -abs(r)):
+        parts, words = [d for d in paths if d["rect"] in box], [line for line in lines if line.intersects(box)]
+        bars = [d for d in parts if min(d["fill"] or [1]) < 0.9 and min(d["rect"].width, d["rect"].height) > 3
+                and not any(d["rect"].intersects(line) for line in words)]
+        if min(box.width, box.height) > 20 and (len(bars) > 2 or any(map(_curved, parts))) \
+                and (not words or len(parts) > 2 and sum(abs(box & line) for line in words) < 0.15 * abs(box)) \
+                and not any(abs(box & t) > 0.5 * abs(box) or box.intersects(t) and table for t, table in taken) \
+                and not any(box in other.box for other in found):
+            box = (box + (-1, -1, 1, 1)) & page.rect
+            pix = page.get_pixmap(clip=box, dpi=200)
+            if not pix.is_unicolor:   # white on white
+                found.append(Picture(pix.tobytes("png"), "png", box))
+    return found
+
+
+def _curved(path):
+    """Curves and slanted lines, but not just a box with round corners."""
+    lines = [i for i in path["items"] if i[0] == "l"]
+    return any(min(abs(a.x - b.x), abs(a.y - b.y)) > 2 for _, a, b in lines) \
+        or any(i[0] == "c" for i in path["items"]) and not (lines and len(path["items"]) < 10)
 
 
 def _as_shown(b):

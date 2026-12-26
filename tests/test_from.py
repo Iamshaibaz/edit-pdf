@@ -150,12 +150,16 @@ class FromPdf(ToolCase):
         p.insert_image((100, 100, 160, 220), stream=logo.getvalue(), rotate=90)
         p.draw_rect((60, 300, 400, 340), fill=(0, 0, 0.5))
         p.insert_text((70, 325), "White on blue", color=(1, 1, 1))
+        for x, high in ((100, 40), (140, 70), (180, 55)):   # a chart
+            p.draw_rect((x, 500 - high, x + 30, 500), color=None, fill=(0, 0.5, 0))
+        p.draw_line((95, 500), (230, 500))
+        p.draw_rect((300, 420, 400, 500), radius=0.1)   # just a frame
         p.set_rotation(90)
         shown = p.get_pixmap(dpi=72)
         items = read_page(p)
         self.assertEqual([r.color for i in items if isinstance(i, Para) for r in i.runs], [0])
         pictures = [i for i in items if isinstance(i, Picture)]
-        self.assertEqual(len(pictures), 1)
+        self.assertEqual(len(pictures), 2)
         for i in pictures:
             got = Image.open(io.BytesIO(i.data)).convert("RGBA")
             got = Image.alpha_composite(Image.new("RGBA", got.size, "white"), got).convert("RGB").resize((round(i.box.width), round(i.box.height)))
