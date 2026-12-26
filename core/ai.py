@@ -223,23 +223,38 @@ def _pieces(lines):
                  max(a.x0, b.x0) - min(a.x1, b.x1) > 0.6 * a.height
                  for n, a in enumerate(boxes) for b in boxes[n + 1:])
     out = []
-    for group in ([[ln] for ln in lines] if beside else [lines]):
+    lines = [ln for ln in lines if min(map(abs, ln["dir"])) < 0.1]   # slanted words, such as a watermark, stay as they are
+    for group in ([[ln] for ln in lines] if beside else [lines] if lines else []):
         spans = [s for ln in group for s in ln["spans"] if s["text"].strip() and s["alpha"]]
         text = " ".join("".join(s["text"] for s in ln["spans"]).strip() for ln in group)
         if spans and re.search(r"[^\W\d_]{2}", text):
             box = pymupdf.Rect(group[0]["bbox"])
             for ln in group[1:]:
                 box |= ln["bbox"]
-            out.append((box, re.sub(r"\s+", " ", text), max(spans, key=lambda s: len(s["text"]))))
+            out.append((box, re.sub(r"\s+", " ", text), max(spans, key=lambda s: len(s["text"])), group))
     return out
+
+
+def _clear(page, lines):
+    """Take words off the page, with strips so thin that they touch no line above or below."""
+    links = page.get_links()
+    for ln in lines:
+        for s in ln["spans"]:
+            x0, y0, x1, y1 = s["bbox"]
+            x, y = (x0 + x1) / 2, (y0 + y1) / 2
+            page.add_redact_annot((x0, y - 0.5, x1, y + 0.5) if abs(ln["dir"][0]) > 0.5 else (x - 0.5, y0, x + 0.5, y1), fill=False)
+    page.apply_redactions(images=0, graphics=0, text=0)
+    left = {(k["kind"], tuple(k["from"])) for k in page.get_links()}
+    for k in links:   # removing text also drops links lying on it
+        if (k["kind"], tuple(k["from"])) not in left:
+            page.insert_link(k)
 
 
 def translate(job):
     server, language = job.get("server", DEFAULT), job["language"]
     model = loaded_model(server)
     for path, doc in job.each_pdf():
-        if not any(p.get_text().strip() for p in doc):
-            raise ToolError(f"{path.name} has no readable text. If it is a scan, run OCR PDF first.")
+        sent, pictures = 0, []
         for page in doc:
             upright(page)
             job.progress(page.number / len(doc), f"Translating page {page.number + 1} of {len(doc)}")
@@ -248,18 +263,28 @@ def translate(job):
             new = []
             for k in range(0, len(todo), 12):
                 new += _translate([t[1] for t in todo[k:k + 12]], language, server, model)
-            for box, *_ in todo:
-                page.add_redact_annot(box + (0, 1, 0, -1), fill=False)
+            sent += len(todo)
             if todo:
-                page.apply_redactions(images=0, graphics=0, text=0)
-            for (box, _, look), text in zip(todo, new):
+                _clear(page, [ln for t in todo for ln in t[3]])
+            elif any(abs(pymupdf.Rect(i["bbox"]) & page.rect) > abs(page.rect) / 2 for i in page.get_image_info()):
+                pictures.append(str(page.number + 1))
+            for (box, _, look, lines), text in zip(todo, new):
                 free = min([o[0].x0 - 4 for o in todo if o[0].x0 > box.x1 and o[0].y0 < box.y1 and o[0].y1 > box.y0]
                            + [page.rect.width - 20])
                 rect = pymupdf.Rect(box.x0, box.y0 - 1, max(box.x1 + 2, min(free, box.x0 + box.width * 1.35)), box.y1 + 3)
+                across, down = map(round, lines[0]["dir"])
+                turn = {(0, -1): 90, (-1, 0): 180, (0, 1): 270}.get((across, down), 0)
+                if across == 0:   # words that run up or down the page have their room there
+                    more = 0.35 * box.height
+                    rect = box + ((-1, -more, 3, 0) if down < 0 else (-3, 0, 1, more)) & page.rect + (10, 10, -10, -10)
                 style = (f"margin:0;font-family:sans-serif;font-size:{look['size']:.1f}px;line-height:1.15;"
                          f"color:#{look['color']:06x};" + ("font-weight:bold;" if look["flags"] & 16 else "")
                          + ("direction:rtl;" if language in ("Arabic", "Urdu") else ""))
-                page.insert_htmlbox(rect, f'<p style="{style}">{html.escape(text)}</p>', scale_low=0)
+                page.insert_htmlbox(rect, f'<p style="{style}">{html.escape(text)}</p>', scale_low=0, rotate=turn)
+        if not sent:
+            raise ToolError(f"{path.name} has no words that can be translated. In a scan they are part of a picture, which can't be changed.")
+        if pictures:
+            job.note(f"{path.name}: words in pictures stay as they are, so these pages were not translated: {', '.join(pictures)}")
         try:
             doc.subset_fonts()
         except Exception:

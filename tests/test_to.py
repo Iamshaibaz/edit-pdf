@@ -375,6 +375,35 @@ class Ai(ToolCase):
         self.assertIn("banana", text)
         self.assertTrue(doc[0].get_images() and doc[0].get_drawings())
         self.assertLess(abs(doc[0].search_for("banana")[0].y0 - 120), 14)
+        self.assertEqual([k["uri"] for k in doc[0].get_links()], ["https://example.com/"])
+
+    def test_translate_leaves_close_and_upright_words_in_place(self):
+        doc = pymupdf.open()
+        page = doc.new_page()
+        for y, x, text in ((100, 120, "900.00"), (111, 72, "Chapter with the rent"), (122, 120, "945.50")):
+            page.insert_text((x, y), text, fontsize=11)
+        page.insert_text((50, 400), "Chapter along the edge", fontsize=12, rotate=90)
+        page.insert_text((300, 400), "SLANTED Chapter", morph=(pymupdf.Point(300, 400), pymupdf.Matrix(30)))
+        doc.save(self.dir / "close.pdf")
+        page = self.pdf("translate", self.dir / "close.pdf", server=self.url)[0]
+        lines = {"".join(s["text"] for s in ln["spans"]).strip(): ln for b in page.get_text("dict")["blocks"] for ln in b.get("lines", ())}
+        for want in "900.00", "945.50", "SLANTED Chapter":
+            self.assertIn(want, page.get_text())
+        edge = next(ln for text, ln in lines.items() if "along the edge" in text)
+        self.assertEqual((round(edge["dir"][1]), round(edge["spans"][0]["size"])), (-1, 12))
+
+    def test_translate_says_that_scans_stay_as_they_are(self):
+        doc = pymupdf.open(self.report(pages=1))
+        page = doc.new_page()
+        page.insert_image(page.rect, stream=picture(), keep_proportion=False)
+        page.insert_text((72, 90), "words from OCR", render_mode=3)
+        doc.save(self.dir / "mixed.pdf")
+        self.run_tool("translate", self.dir / "mixed.pdf", server=self.url)
+        self.assertIn("not translated: 2", self.job.notes[0])
+        doc.select([1])
+        doc.save(self.dir / "scan.pdf")
+        with self.assertRaisesRegex(ToolError, "no words that can be translated"):
+            self.run_tool("translate", self.dir / "scan.pdf", server=self.url)
 
     def test_table_cells_are_translated_one_by_one(self):
         doc = pymupdf.open()
