@@ -1,4 +1,5 @@
 import io
+import re
 import unittest
 import zipfile
 from xml.dom.minidom import parseString
@@ -8,7 +9,7 @@ from PIL import Image
 
 from core.job import ToolError
 
-from .helpers import ToolCase
+from .helpers import ToolCase, picture
 
 
 class FromPdf(ToolCase):
@@ -16,6 +17,13 @@ class FromPdf(ToolCase):
         results = self.run_tool(tool, self.report(), **options)
         self.assertEqual(len(results), 1)
         return results[0]
+
+    def convert(self, doc, *tools):
+        """The file each tool makes of a new PDF."""
+        path = self.dir / "in.pdf"
+        doc.save(path)
+        for tool in tools:
+            yield self.run_tool(tool, path)[0]
 
     def test_word(self):
         import docx
@@ -64,6 +72,16 @@ class FromPdf(ToolCase):
         sheet = openpyxl.load_workbook(self.run_tool("pdf-excel", path)[0]).worksheets[0]
         self.assertEqual([[c.value for c in r] for r in sheet.rows], [["Name", "Qty", "Rate"], ["Green tea leaf", 2, 50.5], ["Milk", 10, "=1+1"]])
         self.assertEqual(sheet["C3"].data_type, "s")
+
+    def test_photos_without_the_usual_start(self):
+        import docx
+        photo = picture("JPEG")
+        photo = photo[:2] + photo[4 + int.from_bytes(photo[4:6], "big"):]   # as many scanners write them
+        doc = pymupdf.open()
+        p = doc.new_page()
+        p.insert_text((72, 60), "Offer with a photo")
+        p.insert_image((72, 100, 222, 200), stream=photo)
+        self.assertEqual(len(docx.Document(next(self.convert(doc, "pdf-word"))).inline_shapes), 1)
 
     def test_images(self):
         path = self.report()

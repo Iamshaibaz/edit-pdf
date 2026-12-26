@@ -52,6 +52,17 @@ def _picture(p):
     return p.data if p.ext in ("png", "jpeg", "jpg") else _png(p.data)
 
 
+def _word_picture(p):
+    """python-docx refuses JPEGs that start like those of many scanners and of Adobe's programs."""
+    data = _picture(p)
+    if data[:2] != b"\xff\xd8" or data[6:10] in (b"JFIF", b"Exif"):
+        return data
+    pix = pymupdf.Pixmap(data)
+    if pix.colorspace and pix.colorspace.n > 3:
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
+    return pix.tobytes("jpg", jpg_quality=95)
+
+
 # ---- office ----
 def build_docx(job, path, doc):
     import docx
@@ -134,7 +145,7 @@ def build_docx(job, path, doc):
             para.paragraph_format.space_before = gap
             if isinstance(item, Picture):
                 try:
-                    para.add_run().add_picture(io.BytesIO(_picture(item)), width=Pt(min(item.box.width, room)))
+                    para.add_run().add_picture(io.BytesIO(_word_picture(item)), width=Pt(min(item.box.width, room)))
                 except Exception:
                     job.note("A picture in an unusual format was left out.")
                 para.paragraph_format.left_indent = Pt(max(0, item.box.x0 - margins[0]))
