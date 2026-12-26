@@ -1,6 +1,7 @@
 """Turn other kinds of file into PDF."""
 import email
 import email.policy
+import datetime
 import fcntl
 import html
 import io
@@ -13,6 +14,7 @@ from pathlib import Path
 import pymupdf
 
 from .job import ToolError, is_pdf
+from .system import cache_folder, libreoffice, program
 
 IMAGES = {"jpg", "jpeg", "jfif", "png", "webp", "gif", "bmp", "tif", "tiff", "heic", "heif", "avif", "ico"}
 BOOKS = {"epub", "mobi", "fb2", "cbz", "xps", "oxps", "svg"}
@@ -34,17 +36,16 @@ def office(job, path, kind="pdf"):
     """Convert with LibreOffice; returns the new file in a folder of its own."""
     import tempfile
     out = Path(tempfile.mkdtemp(dir=job.temp))
-    profile = Path.home() / ".cache/edit-pdf/libreoffice"   # so an open LibreOffice isn't disturbed
-    profile.mkdir(parents=True, exist_ok=True)
+    soffice, profile = libreoffice(), cache_folder() / "libreoffice"   # its own, so an open LibreOffice isn't disturbed
+    if not soffice:
+        raise ToolError("Converting this kind of file needs LibreOffice, which isn't installed.")
     try:
         # One at a time: two LibreOffices can't share a profile.
-        with open(profile.parent / "libreoffice.lock", "w") as lock:
+        with open(profile.with_name("libreoffice.lock"), "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            subprocess.run(["soffice", f"-env:UserInstallation={profile.as_uri()}", "--headless", "--norestore",
+            subprocess.run([soffice, f"-env:UserInstallation={profile.as_uri()}", "--headless", "--norestore",
                             "--convert-to", kind, "--outdir", str(out), str(Path(path).resolve())],
                            capture_output=True, timeout=300)
-    except FileNotFoundError:
-        raise ToolError("Converting this kind of file needs LibreOffice, which isn't installed.") from None
     except subprocess.TimeoutExpired:
         raise ToolError(f"{Path(path).name} took too long to convert.") from None
     made = [p for p in out.iterdir() if p.suffix == f".{kind.split(':')[0]}"]
@@ -260,7 +261,7 @@ def scan(job):
     for n in range(pages):
         job.progress(n / pages, f"Scanning page {n + 1} of {pages}")
         image = job.temp / f"scan{n}.png"
-        done = subprocess.run(["scanimage", "-d", job["device"], "--format=png", "--mode", job["mode"],
+        done = subprocess.run([program("scanimage"), "-d", job["device"], "--format=png", "--mode", job["mode"],
                                "--resolution", str(job["dpi"]), "-o", str(image)], capture_output=True, text=True, timeout=600)
         if done.returncode or not image.exists() or not image.stat().st_size:
             raise ToolError("The scanner did not answer: " + (done.stderr.strip().split("\n")[-1] or "unknown problem"))
@@ -271,17 +272,18 @@ def scan(job):
         out.new_page(width=w, height=h).insert_image((0, 0, w, h), stream=data.getvalue())
     if job.get("ocr"):
         from .pages import ocr_languages, ocr_page
-        for page in out:
+        for page in out if job["language"] in ocr_languages() else ():
             job.progress(0.95, "Reading the text")
-            ocr_page(page, ocr_languages()[0])
-    import datetime
+            ocr_page(page, job["language"])
     home = job.folder or Path.home() / "Documents"
     job.save(out, job.out(home / f"Scan {datetime.datetime.now():%Y-%m-%d %H.%M}.pdf"))
 
 
 def scanners():
+    if not program("scanimage"):
+        return []
     try:
-        out = subprocess.run(["scanimage", "-f", "%d|%v %m%n"], capture_output=True, text=True, timeout=40).stdout
+        out = subprocess.run([program("scanimage"), "-f", "%d|%v %m%n"], capture_output=True, text=True, timeout=40).stdout
     except (OSError, subprocess.TimeoutExpired):
         return []
     return [tuple(line.split("|", 1)) for line in out.splitlines() if "|" in line]

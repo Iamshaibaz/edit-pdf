@@ -3,9 +3,7 @@ import html
 
 import pymupdf
 
-from .fonts import COMPLEX, LATIN, installed_font
-
-FAMILIES = {"Sans": "Liberation Sans", "Serif": "Liberation Serif", "Mono": "Liberation Mono"}
+from .fonts import COMPLEX, FAMILIES, LATIN, installed_font
 
 
 def measure(text, size, family="Sans", bold=False, italic=False):

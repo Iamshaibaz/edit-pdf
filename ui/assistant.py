@@ -57,6 +57,8 @@ class Assistant(QFrame):
         foot.addWidget(label("Runs on this computer. Check answers.", "small"), 1)
         foot.addWidget(button("Server", self.set_server, "link"))
         col.addLayout(foot)
+        self.bottom = QTimer(self, singleShot=True, interval=30,
+                             timeout=lambda: self.scroll.verticalScrollBar().setValue(self.scroll.verticalScrollBar().maximum()))
         self.bridge = Bridge()
         self.bridge.text.connect(self._text)
         self.bridge.step.connect(self._step)
@@ -90,7 +92,7 @@ class Assistant(QFrame):
         return w
 
     def _down(self):
-        QTimer.singleShot(30, lambda: self.scroll.verticalScrollBar().setValue(self.scroll.verticalScrollBar().maximum()))
+        self.bottom.start()   # once the new text has been laid out
 
     def summarize(self):
         self._start("Summarize this PDF", lambda pages, server, text, step, stop: ai.summary(pages, server, text, step, stop))

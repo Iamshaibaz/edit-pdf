@@ -150,7 +150,7 @@ class Home(QWidget):
     open_recent = Signal(str)
     open_tool = Signal(str)
 
-    def __init__(self):
+    def __init__(self, name):
         super().__init__()
         self.setObjectName("page")
         self.setAttribute(Qt.WA_StyledBackground)
@@ -165,7 +165,7 @@ class Home(QWidget):
         self.nav = QVBoxLayout(side)
         self.nav.setContentsMargins(12, 20, 12, 12)
         self.nav.setSpacing(2)
-        title = label("Edit-PDF", "h2")
+        title = label(name, "h2")
         title.setContentsMargins(10, 0, 0, 12)
         self.nav.addWidget(title)
         self.tabs = QButtonGroup(self)

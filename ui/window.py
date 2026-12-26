@@ -1,7 +1,7 @@
 """The main window: start page, tools and editor, and moving between them."""
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QSettings
+from PySide6.QtCore import QEasingCurve, QProcess, QPropertyAnimation, QSettings
 from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QGraphicsOpacityEffect, QInputDialog, QLineEdit, QMainWindow, QMessageBox, QStackedWidget,
@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 
 from core.document import NeedPassword, PdfFile
 from core.registry import BY_ID
+from core.system import MAC, program
 from core.to_pdf import ALL, ext
 
 from . import theme
@@ -19,11 +20,14 @@ from .widgets import IconButton, Toast, shortcut
 
 
 class Window(QMainWindow):
+    NAME = "Edit-PDF"
+
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Edit-PDF")
+        self.setWindowTitle(self.NAME)
         self.setMinimumSize(1080, 640)
-        self.resize(1320, 860)
+        room = self.screen().availableGeometry()
+        self.resize(min(1320, room.width()), min(860, room.height() - 30))
         if box := QSettings().value("window"):
             self.restoreGeometry(box)
         self.setAcceptDrops(True)
@@ -31,13 +35,17 @@ class Window(QMainWindow):
         self.setCentralWidget(self.stack)
         self.toast = Toast(self)
         self._pages()
-        QShortcut(QKeySequence("Ctrl+O"), self, self.choose_file)
-        QShortcut(QKeySequence("Ctrl+Q"), self, self.close)
+        if MAC:
+            from .macmenu import build
+            build(self)
+        else:
+            QShortcut(QKeySequence("Ctrl+O"), self, self.choose_file)
+            QShortcut(QKeySequence("Ctrl+Q"), self, self.close)
         shortcut(self.tools, "Escape", self.tools.leave)
         QGuiApplication.styleHints().colorSchemeChanged.connect(self.recolor)
 
     def _pages(self):
-        self.home, self.editor, self.tools = Home(), Editor(), ToolPage()
+        self.home, self.editor, self.tools = Home(self.NAME), Editor(), ToolPage()
         for w in (self.home, self.editor, self.tools):
             self.stack.addWidget(w)
         self.home.open_file.connect(self.choose_file)
@@ -68,11 +76,14 @@ class Window(QMainWindow):
         self._title()
 
     def _title(self):
-        f = self.editor.file
-        if self.stack.currentWidget() is self.editor and f:
-            self.setWindowTitle(f"{f.path.name if f.path else 'Untitled.pdf'}{' *' if f.dirty else ''} - Edit-PDF")
+        f = self.editor.file if self.stack.currentWidget() is self.editor else None
+        name = f.path.name if f and f.path else "Untitled.pdf"
+        if MAC:   # the title bar shows the file's icon, and a dot in the red button while there are changes
+            self.setWindowFilePath(str(f.path) if f and f.path else "")
+            self.setWindowTitle(name.replace("[*]", "[*][*]") + "[*]" if f else self.NAME)
+            self.setWindowModified(bool(f and f.dirty))
         else:
-            self.setWindowTitle("Edit-PDF")
+            self.setWindowTitle(f"{name}{' *' if f.dirty else ''} - {self.NAME}" if f else self.NAME)
 
     def go_home(self):
         """Back to the tools; the open file stays open and is offered again under Recent."""
@@ -81,6 +92,11 @@ class Window(QMainWindow):
             self.editor.file = None
             self.show_recent()
             self.show_page(self.home)
+
+    def close_step(self):
+        """Close what is open: a tool, then the file, then the window."""
+        here = self.stack.currentWidget()
+        self.tools.leave() if here is self.tools else self.go_home() if here is self.editor else self.close()
 
     # ---- recent files ----
     def remember(self, path):
@@ -92,8 +108,11 @@ class Window(QMainWindow):
         value = QSettings().value("recent", [])
         return [value] if isinstance(value, str) else list(value or [])
 
+    def recent_there(self):
+        return [p for p in self.recent() if Path(p).exists()]
+
     def show_recent(self):
-        self.home.set_recent([p for p in self.recent() if Path(p).exists()])
+        self.home.set_recent(self.recent_there())
 
     # ---- opening ----
     def leave_file(self):
@@ -102,7 +121,7 @@ class Window(QMainWindow):
         f = self.editor.file
         if not f or not f.dirty or not f.can_undo and not f.path:
             return True
-        box = QMessageBox(QMessageBox.Question, "Edit-PDF", f"Save changes to {f.path.name if f.path else 'this new PDF'}?",
+        box = QMessageBox(QMessageBox.Question, self.NAME, f"Save changes to {f.path.name if f.path else 'this new PDF'}?",
                           QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel, self)
         box.setDefaultButton(QMessageBox.Save)
         answer = box.exec()
@@ -154,9 +173,17 @@ class Window(QMainWindow):
         self.editor.show_file(file, start)
         self._title()
 
+    def open_tool_here(self, tool):
+        """A tool from the menu bar starts with the file that is open, unless that has changes to save."""
+        f = self.editor.file if self.stack.currentWidget() is self.editor else None
+        self.open_tool(tool, [f.path] if f and f.path and not f.dirty and "pdf" in BY_ID[tool].takes else ())
+
     def open_tool(self, tool, files=()):
         spec = BY_ID[tool]
-        if spec.editor == "blank":
+        if tool == "scan" and MAC and not program("scanimage"):
+            QProcess.startDetached("open", ["-a", "Image Capture"])
+            self.say("Image Capture scans on a Mac. Save as PDF there, then open the file here.", "scan")
+        elif spec.editor == "blank":
             if self.leave_file():
                 self.show_editor(PdfFile.blank())
         elif spec.editor:
@@ -188,7 +215,9 @@ class Window(QMainWindow):
 
     def take_files(self, paths):
         here = self.stack.currentWidget()
-        if here is self.tools and self.tools.tool.takes and not self.tools.process:
+        if here is self.tools and self.tools.process:
+            self.say("Wait until this is done, or cancel it first", "clock")
+        elif here is self.tools and self.tools.tool.takes:
             self.tools.add(paths)
         elif len(paths) == 1:
             self.open_path(paths[0])

@@ -15,16 +15,24 @@ from PySide6.QtWidgets import (
 
 from core.pages import nice_size, ocr_languages
 from core.registry import COLORS
+from core.system import MAC, ROOT
 from core.to_pdf import ext
 
 from .home import DropZone
 from .theme import C, pixmap
 from .widgets import Choice, IconButton, Segmented, Swatches, Switch, button, clear, label
 
-ROOT = Path(__file__).parent.parent
 LANGS = {"eng": "English", "hin": "Hindi", "tel": "Telugu", "tam": "Tamil", "kan": "Kannada", "mal": "Malayalam", "mar": "Marathi", "ben": "Bengali",
          "urd": "Urdu", "guj": "Gujarati", "pan": "Punjabi", "ara": "Arabic", "fra": "French", "deu": "German", "spa": "Spanish", "ita": "Italian",
          "por": "Portuguese", "rus": "Russian", "jpn": "Japanese", "kor": "Korean", "chi_sim": "Chinese"}
+
+
+def show_file(path):
+    """Open the folder a file is in; the Finder can point at the file too."""
+    if MAC:
+        QProcess.startDetached("open", ["-R", str(path)])
+    else:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
 
 
 class FileRow(QWidget):
@@ -66,6 +74,7 @@ class ToolPage(QWidget):
     back = Signal()
     edit = Signal(str)
     said = Signal(str, str)
+    running = Signal(bool)
 
     def __init__(self):
         super().__init__()
@@ -218,6 +227,7 @@ class ToolPage(QWidget):
             return w, w.value
         if kind == "switch":
             w = Switch(o.default)
+            w.toggled.connect(self._hide_unused)
             return w, w.isChecked
         if kind == "number":
             w = QSpinBox(minimum=o.choices[0], maximum=o.choices[1], value=o.default)
@@ -361,6 +371,7 @@ class ToolPage(QWidget):
         self.meter.setRange(0, 0)
         self.left.setCurrentIndex(1)
         self.side.setEnabled(False)
+        self.running.emit(True)
 
     def _read(self):
         self.buffer += bytes(self.process.readAllStandardOutput())
@@ -383,6 +394,7 @@ class ToolPage(QWidget):
         self.process = None
         self.temp.cleanup()
         self.side.setEnabled(True)
+        self.running.emit(False)
         out = self.outcome
         if "password" in out:
             self.left.setCurrentIndex(0)
@@ -409,6 +421,7 @@ class ToolPage(QWidget):
             p.waitForFinished(2000)
             p.deleteLater()
             self.temp.cleanup()
+            self.running.emit(False)
         self.side.setEnabled(True)
         self.left.setCurrentIndex(0)
 
@@ -452,7 +465,7 @@ class ToolPage(QWidget):
             self.done_col.addWidget(label(f"and {len(results) - 6} more", "small"))
         row = QHBoxLayout()
         if results:
-            row.addWidget(button("Show in folder", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(results[0].parent))), "primary", "folder"))
+            row.addWidget(button("Show in Finder" if MAC else "Show in folder", lambda: show_file(results[0]), "primary", "folder"))
         row.addWidget(button("Change options" if error else "Do another", self._again))
         row.addStretch()
         self.done_col.addSpacing(6)

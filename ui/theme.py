@@ -5,6 +5,8 @@ from PySide6.QtCore import QByteArray, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
+from core.system import MAC
+
 LIGHT = dict(bg="#f5f5f7", panel="#fbfbfd", card="#ffffff", raised="#ffffff", hover="#ececf0", press="#e0e0e6",
              text="#1d1d1f", dim="#6e6e73", faint="#a1a1a6", line="#e3e3e8", accent="#0071e3", accent2="#0a84ff",
              pick="#ffffff", soft="#e5f0fd", desk="#e9e9ee", danger="#d92d20", good="#1f9d55", shadow="#30000000")
@@ -86,13 +88,18 @@ def apply(app, dark=None):
         pal.setColor(role, QColor(C[key]))
     pal.setColor(QPalette.HighlightedText, QColor("white"))
     app.setPalette(pal)
-    families = set(QFontDatabase.families())
-    name = next((f for f in ("Inter", "SF Pro Text", "Noto Sans", "Cantarell") if f in families), None)
-    if name:
-        font = QFont(name)
-        font.setPointSizeF(10.5)
-        font.setHintingPreference(QFont.PreferNoHinting)
+    if MAC:
+        font = QFontDatabase.systemFont(QFontDatabase.GeneralFont)
+        font.setPointSizeF(13.5)   # points on a Mac are pixels
         app.setFont(font)
+    else:
+        families = set(QFontDatabase.families())
+        name = next((f for f in ("Inter", "SF Pro Text", "Noto Sans", "Cantarell") if f in families), None)
+        if name:
+            font = QFont(name)
+            font.setPointSizeF(10.5)
+            font.setHintingPreference(QFont.PreferNoHinting)
+            app.setFont(font)
     app.setStyleSheet(sheet())
 
 

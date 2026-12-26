@@ -4,7 +4,7 @@ The scene is measured in PDF points; zooming only scales the view. Pages are dra
 sharp shortly after, so scrolling and zooming never wait for a page.
 """
 import pymupdf
-from PySide6.QtCore import QEasingCurve, QPointF, QRectF, QSizeF, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRectF, QSizeF, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import (
     QBrush, QColor, QCursor, QFont, QFontDatabase, QFontMetricsF, QGuiApplication, QImage, QPainter, QPainterPath, QPen, QPixmap,
     QTransform,
@@ -14,7 +14,8 @@ from PySide6.QtWidgets import (
 )
 
 from core import edit, textedit
-from core.draw import FAMILIES
+from core.fonts import FAMILIES
+from core.system import MAC
 
 from .theme import C
 
@@ -367,10 +368,23 @@ class Canvas(QGraphicsView):
             self.verticalScrollBar().setValue(round((self.items_[n].y() + inside) * self.transform().m22()))
         self.draw_timer.start()
 
+    def viewportEvent(self, e):
+        if e.type() == QEvent.NativeGesture:   # two fingers on a touchpad: pinch to zoom, tap twice to fit
+            if e.gestureType() == Qt.ZoomNativeGesture:
+                self.set_zoom(self.zoom * (1 + e.value()), e.position())
+                return True
+            if e.gestureType() == Qt.SmartZoomNativeGesture:
+                self.set_zoom(self.zoom * 2, e.position()) if self.fit == "width" else self.fit_page("width")
+                return True
+        return super().viewportEvent(e)
+
     def wheelEvent(self, e):
         if e.modifiers() & Qt.ControlModifier:
             step = e.angleDelta().y() or e.pixelDelta().y()
             self.set_zoom(self.zoom * 1.0015 ** step, e.position())
+        elif MAC and not e.pixelDelta().isNull():   # as far as the fingers move, like everywhere on a Mac
+            for bar, step in ((self.horizontalScrollBar(), e.pixelDelta().x()), (self.verticalScrollBar(), e.pixelDelta().y())):
+                bar.setValue(bar.value() - step)
         elif e.modifiers() & Qt.ShiftModifier or not e.pixelDelta().isNull() or not e.angleDelta().y():
             super().wheelEvent(e)   # a touchpad is smooth already
         else:
@@ -757,7 +771,7 @@ class Canvas(QGraphicsView):
         size, rgb, family, bold, italic, grow, back = self.box_look
         scale = self.transform().m11()
         r = self.mapFromScene(self.on_scene(self.box_page, self.box_rect)).boundingRect()
-        font = QFont(family) if family else QFont("Liberation Sans")
+        font = QFont(family or FAMILIES["Sans"])
         font.setPixelSize(max(6, round(size * scale)))
         font.setBold(bold)
         font.setItalic(italic)

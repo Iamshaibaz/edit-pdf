@@ -15,7 +15,7 @@ from statistics import median
 import pymupdf
 from fontTools.ttLib import TTFont
 
-from .fonts import COMPLEX, installed_font, with_letter_table
+from .fonts import COMPLEX, FAMILIES, installed_font, with_letter_table
 
 # Keep "ABCDEF+" prefixes: they tell apart two cut-down copies of the same font.
 pymupdf.TOOLS.set_subset_fontnames(True)
@@ -221,8 +221,7 @@ def family_of(name):
 
 
 def generic_of(style):
-    return ("Liberation Mono" if style.flags & MONO else
-            "Liberation Serif" if style.flags & SERIF else "Liberation Sans")
+    return FAMILIES["Mono" if style.flags & MONO else "Serif" if style.flags & SERIF else "Sans"]
 
 
 def similar_font(style, letters):

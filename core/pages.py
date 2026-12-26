@@ -10,6 +10,7 @@ import pymupdf
 
 from . import draw
 from .job import ToolError, color, is_pdf, page_list
+from .system import ROOT, program
 from .upright import upright
 
 SIZES = {"A3": (842, 1191), "A4": (595, 842), "A5": (420, 595),
@@ -158,9 +159,9 @@ def nice_size(n):
     return f"{n / 1e6:.1f} MB" if n >= 1e6 else f"{max(1, round(n / 1e3))} KB"
 
 
-def ghostscript(job, source, target, *args):
+def ghostscript(source, target, *args):
     done = subprocess.run(
-        ["gs", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-dQUIET", "-sDEVICE=pdfwrite",
+        [program("gs") or "gs", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-dQUIET", "-sDEVICE=pdfwrite",
          f"-sOutputFile={target}", *args, str(source)], capture_output=True, text=True)
     if done.returncode or not Path(target).exists():
         raise ToolError("Ghostscript could not process this file.")
@@ -181,7 +182,7 @@ def repair(job):
         if not pages:
             fixed = job.temp / "fixed.pdf"
             try:
-                ghostscript(job, path, fixed)
+                ghostscript(path, fixed)
             except (ToolError, OSError):
                 raise ToolError(f"{path.name} is too damaged; no pages could be recovered.") from None
             doc, broken = pymupdf.open(fixed), []
@@ -200,18 +201,15 @@ def _draws(doc, n):
         return False
 
 
-def ocr_folder():
-    """Where the OCR language files are; systems keep them in different places."""
-    for spot in (os.environ.get("TESSDATA_PREFIX"), "/usr/share/tesseract/tessdata", "/usr/share/tessdata",
-                 *sorted(glob.glob("/usr/share/tesseract*/*/tessdata"))):
-        if spot and glob.glob(f"{spot}/*.traineddata"):
-            return spot
-    return None
+def ocr_files():
+    """{language: folder its file is in}: the app's own first, then what the system has."""
+    spots = [os.environ.get("TESSDATA_PREFIX"), str(ROOT / "tessdata"), "/usr/share/tesseract/tessdata", "/usr/share/tessdata",
+             *sorted(glob.glob("/usr/share/tesseract*/*/tessdata")), "/opt/homebrew/share/tessdata", "/usr/local/share/tessdata"]
+    return {p.stem: spot for spot in reversed(spots) if spot for p in Path(spot).glob("*.traineddata") if p.stem != "osd"}
 
 
 def ocr_languages():
-    folder = ocr_folder()
-    return sorted(p.stem for p in Path(folder).glob("*.traineddata") if p.stem != "osd") if folder else []
+    return sorted(ocr_files())
 
 
 def ocr_page(page, language, force=False):
@@ -220,7 +218,7 @@ def ocr_page(page, language, force=False):
         return 0
     upright(page)
     read = page.get_textpage_ocr(flags=0, language=language, dpi=300, full=True,
-                                 tessdata=ocr_folder())
+                                 tessdata=ocr_files().get(language))
     font = pymupdf.Font("helv")
     writer, count = pymupdf.TextWriter(page.rect), 0
     for x0, y0, x1, y1, word, *_ in page.get_text("words", textpage=read):
@@ -237,8 +235,8 @@ def ocr_page(page, language, force=False):
 
 def ocr(job):
     if not ocr_languages():
-        raise ToolError("Text recognition needs language files. Install the package "
-                        "tesseract-langpack-eng first.")
+        raise ToolError("Text recognition needs language files, and none were found. "
+                        "Running the install command again brings them.")
     for path, doc in job.each_pdf():
         words = 0
         for n, page in enumerate(doc):

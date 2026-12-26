@@ -13,6 +13,7 @@ import pymupdf
 from .flow import BULLET, Para, Picture, Table, mark_headings, read_page, table_rows
 from .job import ToolError, page_list
 from .pages import ghostscript
+from .system import MAC
 from .upright import upright
 
 
@@ -483,26 +484,68 @@ def to_epub(job):
         job.write(job.out(path, "", ".epub"), out.getvalue())
 
 
-def to_pdfa(job):
+def _archive_linux(job, doc, source, target):
+    """PDF/A by Ghostscript."""
     icc = next(iter(Path("/usr/share").glob("**/ghostscript/iccprofiles/default_rgb.icc")), None) \
         or next(iter(Path("/usr/share/ghostscript").glob("**/iccprofiles/default_rgb.icc")), None)
     if not icc:
         raise ToolError("Making PDF/A files needs Ghostscript and its colour profiles.")
+    doc.save(source, encryption=pymupdf.PDF_ENCRYPT_NONE)
+    head = job.temp / "pdfa.ps"
+    head.write_text(
+        "%!\n[/_objdef {icc} /type /stream /OBJ pdfmark\n[{icc} <</N 3>> /PUT pdfmark\n"
+        f"[{{icc}} ({icc}) (r) file /PUT pdfmark\n"
+        "[/_objdef {intent} /type /dict /OBJ pdfmark\n[{intent} <</Type /OutputIntent /S /GTS_PDFA1 "
+        "/DestOutputProfile {icc} /OutputConditionIdentifier (sRGB)>> /PUT pdfmark\n"
+        "[{Catalog} <</OutputIntents [{intent}]>> /PUT pdfmark\n")
+    ghostscript(source, target, f"--permit-file-read={icc}", "-dPDFA=2", "-dPDFACompatibilityPolicy=1",
+                "-sColorConversionStrategy=RGB", str(head))
+
+
+def _archive_mac(job, doc, source, target):
+    """PDF/A by macOS itself, which draws the pages anew; links and bookmarks are handed over apart."""
+    from .mac import write_pdfa
+    doc.bake()   # form answers, notes and marks become part of the page
+    for page in doc:
+        upright(page)
+    doc.save(source, encryption=pymupdf.PDF_ENCRYPT_NONE)
+    doc = pymupdf.open(source)
+    back = [~page.transformation_matrix for page in doc]   # to PDF units, which count from the bottom left
+
+    def box(n, rect):
+        r = (pymupdf.Rect(rect) * back[n]).normalize()
+        return r.x0, r.y0, r.width, r.height
+
+    def spot(n, point):
+        return n, tuple(pymupdf.Point(point or (0, 0)) * back[n])
+    links = []
+    for n, page in enumerate(doc):
+        for link in page.get_links():
+            to = link.get("uri") or (0 <= link.get("page", -1) < len(doc) and spot(link["page"], link.get("to")))
+            if to:
+                links.append((n, box(n, link["from"]), to))
+    levels = [[]]   # the bookmarks as a tree: the open branch at every depth
+    for level, title, n in doc.get_toc():
+        del levels[level:]
+        levels[-1].append((title, max(1, n), []))
+        levels.append(levels[-1][-1][2])
+    known = {k: doc.metadata.get(k) for k in ("title", "author", "subject", "keywords", "creator")}
+    if not write_pdfa(source, target, [box(n, page.rect) for n, page in enumerate(doc)], links, levels[0], known):
+        raise ToolError("macOS could not read this PDF. Repair PDF may be able to rescue it.")
+    made = pymupdf.open("pdf", target.read_bytes())
+    for page in made:   # the standard wants links marked as printable, which macOS leaves out
+        for link in page.get_links():
+            made.xref_set_key(link["xref"], "F", "4")
+    target.write_bytes(made.tobytes())
+
+
+def to_pdfa(job):
     for path, doc in job.each_pdf():
         source, target = job.temp / "in.pdf", job.temp / "out.pdf"
         if doc.locked:
             job.note("PDF/A files can't have a password, so the new file has none.")
-        doc.save(source, encryption=pymupdf.PDF_ENCRYPT_NONE)
-        head = job.temp / "pdfa.ps"
-        head.write_text(
-            "%!\n[/_objdef {icc} /type /stream /OBJ pdfmark\n[{icc} <</N 3>> /PUT pdfmark\n"
-            f"[{{icc}} ({icc}) (r) file /PUT pdfmark\n"
-            "[/_objdef {intent} /type /dict /OBJ pdfmark\n[{intent} <</Type /OutputIntent /S /GTS_PDFA1 "
-            "/DestOutputProfile {icc} /OutputConditionIdentifier (sRGB)>> /PUT pdfmark\n"
-            "[{Catalog} <</OutputIntents [{intent}]>> /PUT pdfmark\n")
         target.unlink(missing_ok=True)
-        ghostscript(job, source, target, f"--permit-file-read={icc}", "-dPDFA=2", "-dPDFACompatibilityPolicy=1",
-                    "-sColorConversionStrategy=RGB", str(head))
+        (_archive_mac if MAC else _archive_linux)(job, doc, source, target)
         made = pymupdf.open(target)
         if "pdfaid" not in (made.get_xml_metadata() or "") or len(made) != len(doc):
             raise ToolError(f"{path.name} can't be turned into PDF/A.")

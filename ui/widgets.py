@@ -17,6 +17,20 @@ def label(text="", name="", wrap=False):
     return w
 
 
+class Name(QLabel):
+    """A file name; dots take the place of its middle when there is little room."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("h3")
+        self.setTextFormat(Qt.PlainText)
+
+    def paintEvent(self, _):
+        p, r = QPainter(self), self.contentsRect()
+        p.setPen(QColor(C["text"]))
+        p.drawText(r, Qt.AlignVCenter, self.fontMetrics().elidedText(self.text(), Qt.ElideMiddle, r.width()))
+
+
 def button(text, slot=None, name="", icon_name=""):
     b = QPushButton(text)
     b.setObjectName(name)

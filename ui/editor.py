@@ -4,16 +4,19 @@ from pathlib import Path
 import pymupdf
 from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QSettings, Qt, Signal
 from PySide6.QtGui import QAction, QCursor, QKeySequence
-from PySide6.QtWidgets import QApplication, QFileDialog, QFrame, QHBoxLayout, QLineEdit, QMenu, QSpinBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QApplication, QFileDialog, QFrame, QHBoxLayout, QLineEdit, QMenu, QPlainTextEdit, QSpinBox, QTextEdit, QVBoxLayout, QWidget,
+)
 
 from core import edit, textedit
 from core.document import PdfFile, open_pdf
+from core.system import MAC, keys
 
 from .assistant import Assistant
 from .canvas import MARKS, Canvas
 from .pagegrid import PageGrid
 from .theme import icon
-from .widgets import Choice, IconButton, Segmented, Swatches, button, clear, divider, label, shortcut, spacer
+from .widgets import Choice, IconButton, Name, Segmented, Swatches, button, clear, divider, label, shortcut, spacer
 
 INKS = ["#ff3b30", "#ff9500", "#34c759", "#0a84ff", "#af52de", "#1d1d1f"]
 PENS = ["#ffd60a", "#7ee787", "#7cc7ff", "#ffa7c4", "#ffb86b"]
@@ -77,7 +80,7 @@ class Editor(QWidget):
         tools = QHBoxLayout(self.pagebar)
         tools.setContentsMargins(10, 8, 10, 6)
         tools.setSpacing(2)
-        self.big = [label("Drag pages to reorder them. Ctrl or Shift picks several.", "dim"), spacer()]
+        self.big = [label(keys("Drag pages to reorder them. Ctrl or Shift picks several."), "dim"), spacer()]
         for w in self.big:
             tools.addWidget(w)
         for name, tip, slot in (("rotate", "Turn right", lambda: self.rotate(90)), ("copy", "Duplicate", self.duplicate),
@@ -126,7 +129,7 @@ class Editor(QWidget):
         row.addWidget(IconButton("home", "All tools", self.home.emit))
         self.side_button = IconButton("sidebar", "Page overview", self.toggle_side)
         row.addWidget(self.side_button)
-        self.name = label("", "h3")
+        self.name = Name()
         self.name.setContentsMargins(8, 0, 0, 0)
         self.name.setMinimumWidth(60)
         self.name.setMaximumWidth(260)
@@ -144,17 +147,17 @@ class Editor(QWidget):
             self.buttons[tool] = b
             row.addWidget(b)
         row.addWidget(spacer())
-        self.undo_button = IconButton("undo", "Undo (Ctrl+Z)", self.undo)
-        self.redo_button = IconButton("redo", "Redo (Ctrl+Shift+Z)", self.redo)
+        self.undo_button = IconButton("undo", keys("Undo (Ctrl+Z)"), self.undo)
+        self.redo_button = IconButton("redo", keys("Redo (Ctrl+Shift+Z)"), self.redo)
         row.addWidget(self.undo_button)
         row.addWidget(self.redo_button)
-        row.addWidget(IconButton("search", "Find (Ctrl+F)", self.find))
+        row.addWidget(IconButton("search", keys("Find (Ctrl+F)"), self.find))
         self.ai_button = IconButton("sparkle", "Assistant: summarize and ask", lambda: self.show_assistant(self.assistant.isHidden()))
         row.addWidget(self.ai_button)
         row.addSpacing(6)
         self.save_button = button("Save", self.save, "primary")
         self.save_button.setMinimumWidth(70)
-        self.save_button.setToolTip("Save (Ctrl+S). Save as: Ctrl+Shift+S")
+        self.save_button.setToolTip(keys("Save (Ctrl+S). Save as: Ctrl+Shift+S"))
         row.addWidget(self.save_button)
         return bar
 
@@ -173,9 +176,9 @@ class Editor(QWidget):
         self.total = label("", "dim")
         self.percent = button("100%", self.zoom_menu, "link")
         self.percent.setMinimumWidth(56)
-        for w in (self.number, self.total, divider(), IconButton("minus", "Zoom out (Ctrl+-)", lambda: self.canvas.set_zoom(self.canvas.zoom / 1.2), size=16),
-                  self.percent, IconButton("plus", "Zoom in (Ctrl++)", lambda: self.canvas.set_zoom(self.canvas.zoom * 1.2), size=16),
-                  IconButton("fit", "Fit width (Ctrl+0)", lambda: self.canvas.fit_page("width"), size=16)):
+        for w in (self.number, self.total, divider(), IconButton("minus", keys("Zoom out (Ctrl+-)"), lambda: self.canvas.set_zoom(self.canvas.zoom / 1.2), size=16),
+                  self.percent, IconButton("plus", keys("Zoom in (Ctrl++)"), lambda: self.canvas.set_zoom(self.canvas.zoom * 1.2), size=16),
+                  IconButton("fit", keys("Fit width (Ctrl+0)"), lambda: self.canvas.fit_page("width"), size=16)):
             row.addWidget(w)
 
     def _findbar(self):
@@ -198,24 +201,30 @@ class Editor(QWidget):
         self.findbar.hide()
 
     def _shortcuts(self):
-        def add(keys, slot):
-            for key in keys if isinstance(keys, tuple) else (keys,):
+        self.keys = {}   # by name, for the menu bar of the Mac
+
+        def add(name, slot, *combinations):
+            for key in combinations:
                 a = QAction(self)
                 a.setShortcut(QKeySequence(key))
                 a.setShortcutContext(Qt.WidgetWithChildrenShortcut)
                 a.triggered.connect(lambda: slot())
                 self.addAction(a)
+                self.keys.setdefault(name, a)
         for t in filter(None, TOOLS):
-            add(t[3], lambda t=t[0]: self.set_tool(t))
+            add(t[0], lambda t=t[0]: self.set_tool(t), t[3])
         z = self.canvas
-        for keys, slot in (("Ctrl+Z", self.undo), (("Ctrl+Shift+Z", "Ctrl+Y"), self.redo), ("Ctrl+S", self.save), ("Ctrl+Shift+S", self.save_as),
-                           ("Ctrl+F", self.find), ("Ctrl+C", z.copy), (("Ctrl++", "Ctrl+=", "+"), lambda: z.set_zoom(z.zoom * 1.2)),
-                           (("Ctrl+-", "-"), lambda: z.set_zoom(z.zoom / 1.2)), ("Ctrl+0", lambda: z.fit_page("width")), ("Ctrl+1", lambda: z.set_zoom(1)),
-                           ("R", lambda: self.rotate(90)), ("Shift+R", lambda: self.rotate(-90)), ("Ctrl+Up", lambda: self.shift(-1)),
-                           ("Ctrl+Down", lambda: self.shift(1)), ("Ctrl+I", self.insert_file)):
-            add(keys, slot)
+        for name, slot, *combinations in (
+                ("undo", self.undo, "Ctrl+Z"), ("redo", self.redo, "Ctrl+Shift+Z", "Ctrl+Y"), ("save", self.save, "Ctrl+S"),
+                ("save_as", self.save_as, "Ctrl+Shift+S"), ("find", self.find, "Ctrl+F"), ("copy", self.copy, "Ctrl+C"),
+                ("zoom_in", lambda: z.set_zoom(z.zoom * 1.2), "Ctrl++", "Ctrl+=", "+"), ("zoom_out", lambda: z.set_zoom(z.zoom / 1.2), "Ctrl+-", "-"),
+                ("fit", lambda: z.fit_page("width"), "Ctrl+0"), ("actual", lambda: z.set_zoom(1), "Ctrl+1"),
+                ("right", lambda: self.rotate(90), "R"), ("left", lambda: self.rotate(-90), "Shift+R"), ("up", lambda: self.shift(-1), "Ctrl+Up"),
+                ("down", lambda: self.shift(1), "Ctrl+Down"), ("insert", self.insert_file, "Ctrl+I")):
+            add(name, slot, *combinations)
         # Delete removes pages only while the overview has the focus, a note or shape otherwise.
-        shortcut(self.grid, "Delete", self.delete_pages, Qt.WidgetShortcut)
+        for key in ("Delete", "Backspace") if MAC else ("Delete",):   # the big key on a Mac says delete, but is Backspace
+            shortcut(self.grid, key, self.delete_pages, Qt.WidgetShortcut)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -268,7 +277,7 @@ class Editor(QWidget):
         self.redo_button.setEnabled(self.file.can_redo)
         self.save_button.setEnabled(self.file.dirty or not self.file.path)
         name = self.file.path.name if self.file.path else "Untitled.pdf"
-        self.name.setText(self.name.fontMetrics().elidedText(name, Qt.ElideMiddle, 240))
+        self.name.setText(name)
         self.name.setToolTip(str(self.file.path or ""))
         self.title_changed.emit()
 
@@ -556,8 +565,8 @@ class Editor(QWidget):
             return
         if self.change(lambda doc: doc.delete_pages(pages)):
             self.grid.choose([])
-            self.said.emit(f"{len(pages)} pages deleted. Ctrl+Z brings them back." if len(pages) > 1
-                           else "Page deleted. Ctrl+Z brings it back.", "trash")
+            self.said.emit(keys(f"{len(pages)} pages deleted. Ctrl+Z brings them back." if len(pages) > 1
+                                else "Page deleted. Ctrl+Z brings it back."), "trash")
 
     def duplicate(self):
         pages = self.grid.pages()
@@ -641,6 +650,11 @@ class Editor(QWidget):
         for z in (50, 75, 100, 125, 150, 200, 300, 400):
             menu.addAction(f"{z}%", lambda z=z: c.set_zoom(z / 100))
         menu.exec(self.percent.mapToGlobal(QPoint(0, -menu.sizeHint().height() - 6)))
+
+    def copy(self):
+        """Words chosen on the page, or in a text field when the cursor is in one."""
+        w = QApplication.focusWidget()
+        w.copy() if isinstance(w, (QLineEdit, QTextEdit, QPlainTextEdit)) else self.canvas.copy()
 
     def find(self):
         if self.organizing:

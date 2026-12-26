@@ -7,22 +7,26 @@ from pathlib import Path
 from unittest import mock
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
-_home = tempfile.TemporaryDirectory(prefix="edit-pdf-ui-")
-os.environ["XDG_CONFIG_HOME"] = os.environ["XDG_DATA_HOME"] = _home.name   # never touch real settings
+_home = tempfile.TemporaryDirectory(prefix="edit-pdf-ui-")   # never touch real settings or signatures
 
 import pymupdf
-from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QTimer
-from PySide6.QtGui import QDropEvent
+from PySide6.QtCore import QMimeData, QPoint, QPointF, QProcess, QSettings, Qt, QTimer
+from PySide6.QtGui import QAction, QDropEvent, QFileOpenEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
 
 from core.registry import TOOLS
-from ui import theme
+from core.system import MAC
+from editpdf import App
+from ui import sign, theme
 from ui.window import Window
 
 from .helpers import ToolCase, picture
 
-app = QApplication.instance() or QApplication([])
+QSettings.setDefaultFormat(QSettings.IniFormat)
+QSettings.setPath(QSettings.IniFormat, QSettings.UserScope, _home.name)
+sign.folder = lambda: Path(_home.name)
+app = App([])
 app.setOrganizationName("edit-pdf-test")
 app.setApplicationName("edit-pdf-test")
 app.setStyle("Fusion")
@@ -46,10 +50,11 @@ class Ui(ToolCase):
         self.w.activateWindow()
         QTest.qWaitForWindowActive(self.w)
         self.e, self.c = self.w.editor, self.w.editor.canvas
-        self.errors = []
-        hook = mock.patch("sys.excepthook", lambda *a: self.errors.append(a))
-        hook.start()
-        self.addCleanup(hook.stop)
+        self.errors, self.started = [], []
+        for patch in (mock.patch("sys.excepthook", lambda *a: self.errors.append(a)),
+                      mock.patch.object(QProcess, "startDetached", lambda *a: self.started.append(a))):   # start no other programs
+            patch.start()
+            self.addCleanup(patch.stop)
         self.addCleanup(self.close)
 
     def close(self):
@@ -359,6 +364,38 @@ class Ui(ToolCase):
         self.assertEqual(pymupdf.open(self.path)[0].rotation, 0)
         self.assertEqual(self.w.recent()[0], str(self.path))
 
+    @unittest.skipUnless(MAC, "only a Mac sends files this way")
+    def test_files_opened_in_the_finder(self):
+        app.window = self.w
+        self.addCleanup(setattr, app, "window", None)
+        one, two = self.report("one.pdf"), self.report("two.pdf")
+        app.sendEvent(app, QFileOpenEvent(str(one)))
+        wait(lambda: self.e.file)
+        self.assertEqual(self.e.file.path, one)
+        for path in (one, two):
+            app.sendEvent(app, QFileOpenEvent(str(path)))
+        wait(lambda: self.w.stack.currentWidget() is self.w.tools)
+        self.assertEqual((self.w.tools.tool.id, self.w.tools.files), ("merge", [one, two]))
+
+    @unittest.skipUnless(MAC, "only a Mac has a menu bar")
+    def test_menu_bar(self):
+        def commands(menu):
+            for a in menu.actions():
+                yield from commands(a.menu()) if a.menu() else [] if a.isSeparator() else [a]
+        all_ = {a.text(): a for top in self.w.menuBar().actions() for a in commands(top.menu())}
+        shortcuts = [a.shortcut().toString() for a in all_.values() if not a.shortcut().isEmpty()]
+        self.assertEqual(len(shortcuts), len(set(shortcuts)))
+        for name in ("Save", "Undo", "Find\u2026", "Page Overview"):
+            self.assertFalse(all_[name].isEnabled(), name)
+        self.open()
+        self.assertTrue(all_["Find\u2026"].isEnabled())
+        all_["Merge PDF"].trigger()
+        self.assertEqual((self.w.tools.tool.id, self.w.tools.files), ("merge", [self.path]))
+        for place in (self.e, self.w.home):   # one step back at a time
+            all_["Close"].trigger()
+            self.assertIs(self.w.stack.currentWidget(), place)
+        self.assertLessEqual({t.name for t in TOOLS}, set(all_))
+
     def test_broken_file(self):
         bad = self.dir / "bad.pdf"
         bad.write_bytes(b"nope")
@@ -368,7 +405,7 @@ class Ui(ToolCase):
 
     # ---- tools ----
     def test_every_tool_screen_opens(self):
-        with mock.patch("core.to_pdf.scanners", lambda: [("x", "Test scanner")]):
+        with mock.patch("core.to_pdf.scanners", lambda: [("x", "Test scanner")]), mock.patch("ui.window.program", lambda name: name):
             for t in (t for t in TOOLS if t.run):
                 self.w.open_tool(t.id)
                 self.assertEqual(set(self.w.tools.values()), {o.key for o in t.options}, t.id)

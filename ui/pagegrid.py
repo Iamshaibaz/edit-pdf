@@ -153,6 +153,9 @@ class PageGrid(QAbstractScrollArea):
         """What an action applies to: the chosen pages, else the current one."""
         return sorted(self.chosen) or [self.current]
 
+    def selectAll(self):
+        self.choose(range(len(self.doc)) if self.doc else ())
+
     def choose(self, pages):
         self.chosen = set(pages)
         self.changed.emit()
@@ -256,7 +259,7 @@ class PageGrid(QAbstractScrollArea):
     def keyPressEvent(self, e):
         step = {Qt.Key_Left: -1, Qt.Key_Right: 1, Qt.Key_Up: -self._columns(), Qt.Key_Down: self._columns()}.get(e.key())
         if e.key() == Qt.Key_A and e.modifiers() & Qt.ControlModifier:
-            self.choose(range(len(self.doc)))
+            self.selectAll()
         elif step and self.doc:
             n = max(0, min(len(self.doc) - 1, self.current + step))
             self.choose([n])

@@ -64,7 +64,8 @@ TOOLS = (
          (Opt("device", "scanner", "Scanner"), Opt("count", "number", "Pages to scan", 1, (1, 200)),
           Opt("mode", "choice", "Colour", "Color", (("Color", "Colour"), ("Gray", "Grey"))),
           Opt("dpi", "choice", "Quality", "300", (("150", "Draft (150)"), ("300", "Good (300)"), ("600", "Fine (600)"))),
-          Opt("ocr", "switch", "Make the text searchable", True)), files=False, button="Scan"),
+          Opt("ocr", "switch", "Make the text searchable", True),
+          Opt("language", "ocr", "Language of the text", "eng", when=("ocr", True))), files=False, button="Scan"),
     Tool("create", "Create PDF", "Start with an empty page", ORGANIZE, "page-plus", editor="blank", files=False, also="new blank"),
 
     Tool("compress", "Compress PDF", "Make files smaller for e-mail and uploads", OPTIMIZE, "compress", pages.compress,
