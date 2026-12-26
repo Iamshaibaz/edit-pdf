@@ -3,6 +3,7 @@ import base64
 import email
 import email.policy
 import datetime
+import errno
 import fcntl
 import html
 import io
@@ -12,7 +13,6 @@ import signal
 import subprocess
 import sys
 import zipfile
-import zlib
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -302,8 +302,8 @@ def tell(job, failed):
         job.note(text)
 
 
-def files_to_pdf(job):
-    files, failed, together = [], [], job.get("together", False)
+def files_to_pdf(job, failed=()):
+    files, failed, together = [], list(failed), job.get("together", False)
     for path in job.files:
         try:
             files += unzip(job, path) if ext(path) == "zip" else [(path, path)]
@@ -341,8 +341,12 @@ def unzip(job, path):
     """Files from a ZIP that can become PDFs, in natural order."""
     try:
         return _unzip(job, path)
-    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError):
-        raise ToolError(f"{path.name} could not be unpacked; it may be damaged.") from None
+    except ToolError:
+        raise
+    except Exception as ex:   # each way of packing has errors of its own
+        if getattr(ex, "errno", None) in (errno.ENOSPC, errno.EDQUOT):   # a full disk isn't the file's fault
+            raise
+        raise ToolError(f"{path.name} could not be unpacked; it may be damaged.") from ex
 
 
 def _unzip(job, path):
@@ -390,7 +394,7 @@ def web_to_pdf(job):
     addresses = [a.strip() for a in job["address"].split("\n") if a.strip()]
     if not addresses and not job.files:
         raise ToolError("Write a web address, or add an HTML file.")
-    home, failed = job.folder or user_folder("Download"), []
+    home, failed = job.folder or addresses and user_folder("Download"), []
     for n, address in enumerate(addresses):
         if not re.match(r"(?i)https?://", address):
             address = "https://" + address
@@ -399,13 +403,16 @@ def web_to_pdf(job):
             if not re.match(r"(?i)https?://[^\s/?#]+([/?#]|$)", address):
                 raise ToolError(f"{addresses[n]} is not a web address.")
             made = web_pdf(job, address, job.get("landscape", False))
+            title = (pymupdf.open(made).metadata or {}).get("title") or re.sub(r"(?i)https?://(www\.)?|\.pdf$", "", address)
         except ToolError as ex:
             failed.append(str(ex))
             continue
-        title = (pymupdf.open(made).metadata or {}).get("title") or re.sub(r"(?i)https?://(www\.)?|\.pdf$", "", address)
+        except pymupdf.FileDataError:
+            failed.append(f"The PDF at {address} is damaged.")
+            continue
         job.write(job.out(home / (title.replace("/", "-")[:80].strip() + ".pdf")), made.read_bytes())
     if job.files:
-        files_to_pdf(job)
+        return files_to_pdf(job, failed)
     tell(job, failed)
 
 

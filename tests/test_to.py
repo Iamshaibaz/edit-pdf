@@ -189,6 +189,12 @@ hello
             z.writestr("a.txt", "a")
         with self.assertRaisesRegex(ToolError, "locked.pdf is locked"):
             self.run_tool("any-pdf", path, together=True)
+        damaged = self.dir / "damaged.zip"
+        with zipfile.ZipFile(damaged, "w", zipfile.ZIP_LZMA) as z:
+            z.writestr("a.txt", "a" * 500)
+        damaged.write_bytes(damaged.read_bytes().replace(b"]\0\0", b"\xff\0\0", 1))
+        self.assertEqual(len(self.run_tool("any-pdf", damaged, self.file("b.txt", "b"))), 1)
+        self.assertIn("damaged.zip could not be unpacked", self.job.notes[0])
         path.write_bytes(path.read_bytes()[:200])
         with self.assertRaisesRegex(ToolError, "bundle.zip could not be unpacked"):
             self.run_tool("any-pdf", path)
@@ -228,8 +234,9 @@ hello
             size.textContent = innerWidth + ' wide'; requestAnimationFrame(() => drawn.textContent = 'chart drawn')
             new IntersectionObserver(seen => { if (seen[0].isIntersecting) late.textContent = 'seen on scrolling' }).observe(late)</script>"""
         url = self.serve({"/": ("text/html", b"<meta http-equiv=refresh content='0;url=/shop'>"), "/shop": ("text/html", shop),
-                          "/bill.pdf": ("application/pdf", self.report(pages=1).read_bytes())})
-        page, bill = self.run_tool("web-pdf", address=f"{url.replace('http', 'HTTP')}/\n{url}/bill.pdf")
+                          "/bill.pdf": ("application/pdf", self.report(pages=1).read_bytes()), "/bad.pdf": ("application/pdf", b"%PDF-1.4 rubbish")})
+        page, bill = self.run_tool("web-pdf", address=f"{url.replace('http', 'HTTP')}/\n{url}/bad.pdf\n{url}/bill.pdf")
+        self.assertEqual(self.job.notes, [f"The PDF at {url}/bad.pdf is damaged."])
         text = "".join(p.get_text() for p in pymupdf.open(page))
         for want in "1000 wide", "chart drawn", "seen on scrolling":
             self.assertIn(want, text)
