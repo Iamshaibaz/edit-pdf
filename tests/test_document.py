@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -64,6 +65,22 @@ class Document(unittest.TestCase):
             f.save(Path(self.dir.name) / "missing" / "x.pdf")
         self.assertEqual(self.path.read_bytes(), before)
         self.assertEqual([p.name for p in Path(self.dir.name).iterdir()], ["locked.pdf"])
+
+    @unittest.skipIf(os.geteuid() == 0, "root may write everything")
+    def test_write_protected_file_stays(self):
+        f, before = PdfFile.open(self.path, "user"), self.path.read_bytes()
+        self.path.chmod(0o444)
+        f.begin()
+        with self.assertRaisesRegex(PermissionError, "write-protected"):
+            f.save()
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_unchanged_copy_is_the_same_file(self):
+        f, before = PdfFile.open(self.path, "user"), self.path.read_bytes()
+        self.path.unlink()
+        for name in ("locked.pdf", "copy.pdf"):
+            f.save(Path(self.dir.name) / name)
+            self.assertEqual(f.path.read_bytes(), before)
 
 
 if __name__ == "__main__":

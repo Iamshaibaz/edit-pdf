@@ -3,7 +3,7 @@ from PySide6.QtCore import Property, QEasingCurve, QPoint, QPropertyAnimation, Q
 from PySide6.QtGui import QColor, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (
     QAbstractButton, QButtonGroup, QColorDialog, QComboBox, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel,
-    QLayout, QPushButton, QSizePolicy, QToolButton, QWidget,
+    QLayout, QMessageBox, QPushButton, QSizePolicy, QToolButton, QWidget,
 )
 
 from .theme import C, icon, pixmap
@@ -323,6 +323,13 @@ def shortcut(widget, keys, slot, context=Qt.WidgetWithChildrenShortcut):
     s.setContext(context)   # given to the constructor, PySide drops it without a word
     s.activated.connect(lambda: slot())
     return s
+
+
+def sure(widget, text):
+    """Ask before something is lost."""
+    box = QMessageBox(QMessageBox.Question, widget.window().NAME, text, QMessageBox.Yes | QMessageBox.Cancel, widget.window())
+    box.setDefaultButton(QMessageBox.Cancel)
+    return box.exec() == QMessageBox.Yes
 
 
 def divider(vertical=True):

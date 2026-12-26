@@ -1,8 +1,9 @@
 """The editor: toolbar, page overview, the pages, and the assistant."""
+import os
 from pathlib import Path
 
 import pymupdf
-from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QSettings, Qt, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QCursor, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QFrame, QHBoxLayout, QLineEdit, QMenu, QPlainTextEdit, QSpinBox, QTextEdit, QVBoxLayout, QWidget,
@@ -16,7 +17,7 @@ from .assistant import Assistant
 from .canvas import MARKS, Canvas
 from .pagegrid import PageGrid
 from .theme import icon
-from .widgets import Choice, IconButton, Name, Segmented, Swatches, button, clear, divider, label, shortcut, spacer
+from .widgets import Choice, IconButton, Name, Segmented, Swatches, button, clear, divider, label, shortcut, spacer, sure
 
 INKS = ["#ff3b30", "#ff9500", "#34c759", "#0a84ff", "#af52de", "#1d1d1f"]
 PENS = ["#ffd60a", "#7ee787", "#7cc7ff", "#ffa7c4", "#ffb86b"]
@@ -313,7 +314,8 @@ class Editor(QWidget):
     def _warn_signed(self):
         if self.file.signed and not self.warned:
             self.warned = True
-            self.said.emit("This PDF has a digital signature. Saving changes makes it invalid.", "lock")
+            # later, or the message about the change itself would take its place at once
+            QTimer.singleShot(0, self, lambda: self.said.emit("This PDF has a digital signature. Saving changes makes it invalid.", "lock"))
 
     def replace_text(self, n, line, text):
         QApplication.setOverrideCursor(Qt.WaitCursor)
@@ -357,14 +359,30 @@ class Editor(QWidget):
     def save(self):
         if not self.canvas.finish():
             return False
-        return self.save_to(self.file.path) if self.file.path else self.save_as()
+        path = self.file.path
+        if not path:
+            return self.save_as()
+        if not self.file.dirty and os.path.exists(path):
+            self.said.emit("Nothing to save", "check")
+            return True
+        if self.file.replaced and not sure(self, f"{path.name} was changed by another program since you opened it. Replace that version with yours?"):
+            return False
+        return self.save_to(path)
 
     def save_as(self):
         if not self.canvas.finish():
             return False
         start = self.file.path or Path(QSettings().value("folder", str(Path.home()))) / "Untitled.pdf"
-        path, _ = QFileDialog.getSaveFileName(self, "Save PDF", str(start), "PDF (*.pdf)")
-        return bool(path) and self.save_to(Path(path if path.lower().endswith(".pdf") else path + ".pdf"))
+        path = self.ask_name("Save PDF", start)
+        return bool(path) and self.save_to(path)
+
+    def ask_name(self, title, start):
+        """Where to save, always with .pdf at the end. None when it was cancelled."""
+        path, _ = QFileDialog.getSaveFileName(self, title, str(start), "PDF (*.pdf)")
+        if not path or path.lower().endswith(".pdf"):
+            return Path(path) if path else None
+        path = Path(path + ".pdf")   # the dialog only looked for a file with the name as it was typed
+        return path if not os.path.lexists(path) or sure(self, f"{path.name} already exists. Replace it?") else None
 
     def save_to(self, path):
         try:
@@ -372,6 +390,8 @@ class Editor(QWidget):
         except Exception as ex:
             self.said.emit(f"Could not save: {getattr(ex, 'strerror', None) or ex}", "close")
             return False
+        if self.canvas.annot:   # its number changes when the file is saved, and Delete would remove another one
+            self.canvas.clear_selection()
         self._state()
         self.said.emit(f"Saved {path.name}", "check")
         self.saved.emit(str(path))
@@ -591,13 +611,13 @@ class Editor(QWidget):
         pages = self.grid.pages()
         stem = (self.file.path or Path("Untitled.pdf")).stem
         start = (self.file.path.parent if self.file.path else Path.home()) / f"{stem} - pages.pdf"
-        path, _ = QFileDialog.getSaveFileName(self, "Save these pages as", str(start), "PDF (*.pdf)")
+        path = self.ask_name("Save these pages as", start)
         if path:
             copy = PdfFile(self.file.load(self.file.snapshot()), None, self.file.password)
             copy.doc.select(pages)
             try:
                 copy.save(path)
-                self.said.emit(f"Saved {Path(path).name}", "check")
+                self.said.emit(f"Saved {path.name}", "check")
             except OSError as ex:
                 self.said.emit(f"Could not save: {ex.strerror}", "close")
 

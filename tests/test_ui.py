@@ -440,6 +440,63 @@ class Ui(ToolCase):
         self.assertEqual(self.c.current, 3)
 
     # ---- files ----
+    def answer(self, button):
+        """Answer the next questions with this button; the texts are kept in self.asked."""
+        self.asked = []
+        patch = mock.patch.object(QMessageBox, "exec", lambda box: (self.asked.append(box.text()), button)[1])
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_save_as_asks_before_replacing(self):
+        self.open()
+        other = self.report("other.pdf", 1)
+        before = other.read_bytes()
+        typed = [str(self.dir / "other"), str(self.dir / "other"), str(other), str(self.dir / "new")]
+        with mock.patch.object(QFileDialog, "getSaveFileName", lambda *a: (typed.pop(0), "")):
+            self.answer(QMessageBox.Cancel)
+            self.assertFalse(self.e.save_as())
+            self.e.extract()
+            self.assertEqual((len(self.asked), other.read_bytes()), (2, before))
+            self.e.extract()   # with .pdf typed, the dialog itself has asked
+            self.e.extract()
+        self.assertEqual((len(self.asked), len(pymupdf.open(other)), (self.dir / "new.pdf").exists()), (2, 1, True))
+
+    def test_newer_version_is_not_replaced_unasked(self):
+        self.open()
+        self.e.rotate(90)
+        self.report("report.pdf", 5)   # another program, writing into the same file
+        self.answer(QMessageBox.Cancel)
+        self.assertFalse(self.e.save())
+        self.assertEqual(len(pymupdf.open(self.path)), 5)
+        self.answer(QMessageBox.Yes)
+        self.assertTrue(self.e.save())
+        self.e.rotate(90)
+        self.assertTrue(self.e.save())
+        self.assertEqual((len(self.asked), len(pymupdf.open(self.path)), pymupdf.open(self.path)[0].rotation), (1, 3, 180))
+
+    def test_signed_file(self):
+        self.open()
+        before = self.path.stat()
+        self.assertTrue(self.e.save())
+        self.assertEqual(self.path.stat(), before)
+        with mock.patch.object(type(self.e.file), "signed", True):
+            self.e.delete_pages()
+            QTest.qWait(1)
+        self.assertIn("signature", self.w.toast.text.text())
+
+    def test_delete_after_saving(self):
+        self.open()
+        self.e.set_tool("rect")
+        for y in (500, 540, 580, 620):
+            self.drag(0, (300, y), (380, y + 25))
+        self.e.set_tool("select")
+        self.click(0, 340, 512)
+        self.key(Qt.Key_Delete)
+        self.click(0, 340, 552)
+        self.e.save()
+        self.key(Qt.Key_Delete)
+        self.assertEqual(len(list(self.doc()[0].annots())), 3)
+
     def test_locked_file(self):
         answers = iter([("wrong", True), ("pw", True)])
         with mock.patch.object(QInputDialog, "getText", lambda *a, **k: next(answers)):

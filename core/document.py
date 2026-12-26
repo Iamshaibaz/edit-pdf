@@ -1,4 +1,5 @@
 """An open PDF with undo, and saving that keeps the file's own password."""
+import errno
 import os
 import tempfile
 from pathlib import Path
@@ -17,9 +18,9 @@ class NeedPassword(Exception):
         self.path, self.wrong = str(path), wrong
 
 
-def open_pdf(path, password=""):
-    """Open a PDF file, unlocking it when needed."""
-    doc = pymupdf.open(str(path))
+def open_pdf(path, password="", data=None):
+    """Open a PDF file, unlocking it when needed. `data`: what is in it, when that was read before."""
+    doc = pymupdf.open("pdf", data) if data else pymupdf.open(str(path))
     if not doc.is_pdf:
         raise ValueError(f"{Path(path).name} is not a PDF.")
     # Kept here, because asking a file again once it is unlocked makes the rest of it unreadable.
@@ -34,6 +35,8 @@ def open_pdf(path, password=""):
 def write_file(path, data):
     """Replace a file in one step, so a crash or full disk can't leave half a PDF."""
     path = Path(os.path.realpath(path))
+    if path.exists() and not os.access(path, os.W_OK):   # a new file in its place would get around the protection
+        raise PermissionError(errno.EACCES, "the file is write-protected", str(path))
     fd, temp = tempfile.mkstemp(dir=path.parent, prefix=".edit-pdf-")
     try:
         with os.fdopen(fd, "wb") as f:
@@ -54,15 +57,18 @@ def write_file(path, data):
 
 
 class PdfFile:
-    def __init__(self, doc, path=None, password=""):
+    def __init__(self, doc, path=None, password="", data=None):
         self.doc, self.path, self.password = doc, path, password
+        self._data = data   # what the file held when it was opened or saved here
         self._undo, self._redo = [], []   # (bytes, state number, page)
         self._state = self._next = 0
         self._saved = 0 if path else None
 
     @classmethod
     def open(cls, path, password=""):
-        return cls(open_pdf(path, password), Path(path), password)
+        data = Path(path).read_bytes()   # all of it now: another program may write to the file while it is open
+        doc = open_pdf(path, password, data)
+        return cls(doc, Path(path), password, data)
 
     @classmethod
     def blank(cls, width=595, height=842):
@@ -83,6 +89,14 @@ class PdfFile:
     @property
     def dirty(self):
         return self._state != self._saved
+
+    @property
+    def replaced(self):
+        """Another program wrote something else to the file since it was opened or saved here."""
+        try:
+            return self.path.read_bytes() != self._data
+        except OSError:   # gone, so there is nothing to lose
+            return False
 
     @property
     def signed(self):
@@ -125,5 +139,7 @@ class PdfFile:
 
     def save(self, path=None):
         path = Path(path or self.path)
-        write_file(path, self.doc.tobytes(garbage=3, deflate=True, encryption=KEEP))
-        self.path, self._saved = path, self._state
+        # Without changes a copy is the same to the last byte, or a digital signature would break.
+        data = self.doc.tobytes(garbage=3, deflate=True, encryption=KEEP) if self.dirty or self.doc.is_repaired else self._data
+        write_file(path, data)
+        self.path, self._saved, self._data = path, self._state, data
