@@ -261,7 +261,9 @@ def fill(page, xref, value, label=None):
         state = doc.xref_get_key(xref, "AS")[1][1:]
         name = "/" + quote(state, safe="").replace("%", "#")   # how a PDF writes spaces and other letters in a name
         doc.xref_set_key(parent[0], "V", name)
-        for box in boxes if field.field_type == pymupdf.PDF_WIDGET_TYPE_CHECKBOX else ():   # such as Yes and No: only one stays ticked
+        if field.field_type == pymupdf.PDF_WIDGET_TYPE_RADIOBUTTON:   # MuPDF did those on this page, but not on a copy of it
+            boxes = {*boxes} - {*refs(doc, page.xref, "Annots")}
+        for box in boxes:   # such as Yes and No: only one stays ticked
             doc.xref_set_key(box, "V", "null")
             if box != xref:
                 doc.xref_set_key(box, "AS", name if doc.xref_get_key(box, "AP/N/" + state)[0] != "null" else "/Off")
@@ -321,13 +323,16 @@ def move_pages(doc, pages, before):
 def copy_page(doc, n, to):
     """Copy a page to the place `to`, or to the end when that is -1. PyMuPDF doesn't tell the form about the new boxes."""
     doc.fullcopy_page(n, to)
+    page, new = doc.page_xref(to % len(doc)), {}
     x, path = spoken.find(doc, doc.pdf_catalog(), "AcroForm")
-    for box in refs(doc, doc.page_xref(to % len(doc)), "Annots"):
-        up = refs(doc, box, "Parent")
-        at, key = (up[0], "Kids") if up else (x, path + "Fields")
-        listed = refs(doc, at, key)
-        if doc.xref_get_key(box, "Subtype")[1] == "/Widget" and listed and box not in listed:
-            doc.xref_set_key(at, key, f"[{' '.join(f'{b} 0 R' for b in [*listed, box])}]")
+    for box in refs(doc, page, "Annots"):
+        if doc.xref_get_key(box, "Subtype")[1] == "/Widget":
+            doc.xref_set_key(box, "P", f"{page} 0 R")   # saving would make one box of two that are the same
+            up = refs(doc, box, "Parent")
+            new.setdefault((up[0], "Kids") if up else (x, path + "Fields"), []).append(box)
+    for (at, key), boxes in new.items():   # once for each list, which can be very long
+        if listed := refs(doc, at, key):
+            doc.xref_set_key(at, key, f"[{' '.join(f'{b} 0 R' for b in dict.fromkeys([*listed, *boxes]))}]")
 
 
 def delete_pages(doc, pages):
