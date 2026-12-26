@@ -351,7 +351,9 @@ class Security(ToolCase):
             page.add_widget(field)
         doc.set_toc([[1, "Banana", 1], [1, "Cherry", 2]])
         doc.set_metadata({"title": "About Banana"})
+        doc.xref_set_key(int(doc.xref_get_key(-1, "Info")[1].split()[0]), "Customer", "(Banana Ltd)")
         doc.embfile_add("list.txt", b"-")
+        doc.add_ocg("Remarks", on=False)
         for p, turn in zip(doc, (90, 0)):
             p.set_cropbox((0, 0, 595, 750))
             p.set_rotation(turn)
@@ -361,7 +363,7 @@ class Security(ToolCase):
         self.assertEqual([w.field_value for w in doc[0].widgets()], ["Cherry"])
         self.assertEqual([k["uri"] for k in doc[0].get_links()], ["https://example.com/"])
         self.assertEqual([title for _, title, _ in doc.get_toc()], ["\u2026", "Cherry"])
-        self.assertIn("not searched", self.job.notes[0])
+        self.assertEqual([note.endswith("not searched.") for note in self.job.notes], [True, True, False])
         everything = b"".join(doc.xref_object(x).encode() + (doc.xref_stream(x) or b"") for x in range(1, doc.xref_length()))
         self.assertNotIn(b"banana", everything.lower())
 

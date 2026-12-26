@@ -575,11 +575,18 @@ def redact(job):
                 hits += 1
         details = {k: v or "" for k, v in doc.metadata.items() if k not in ("format", "encryption")}
         hits += sum(bool(any_word.search(v)) for v in details.values())
+        for x in edit.refs(doc, -1, "Info"):
+            for key in {*doc.xref_get_keys(x)} - {k[0].upper() + k[1:] for k in details}:   # programs add details of their own
+                if any_word.search(doc.xref_get_key(x, key)[1]):
+                    doc.xref_set_key(x, key, "null")
+                    hits += 1
         if pictures:
             job.note(f"{path.name}: {pictures} pages are pictures, where words can't be found. "
                      "Run OCR PDF first, or cover them with the Redact tool in the editor.")
         if doc.embfile_count():
             job.note(f"{path.name}: the files attached to it were not searched.")
+        if not all(layers.shown(doc).values()):
+            job.note(f"{path.name}: hidden layers were not searched.")
         if not hits:
             job.note(f"{path.name}: none of those words were found, so no new file was made.")
             continue
