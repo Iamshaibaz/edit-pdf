@@ -239,6 +239,7 @@ class Canvas(QGraphicsView):
         for n, item in enumerate(self.items_):
             if not same or touched is None or n in touched:
                 item.key = None   # keeps showing the old picture until the new one is ready
+        self.current = min(self.current, len(doc) - 1)   # fitting a whole page looks at this one
         self._layout()
 
     def forget(self):

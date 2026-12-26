@@ -418,6 +418,14 @@ class Ui(ToolCase):
         self.assertEqual(self.names(), ["1", "2", "3", "4", "5"])
         self.assertFalse(self.e.file.dirty)
 
+    def test_delete_a_page_on_the_way_to_it(self):
+        self.open(4)
+        self.c.fit_page("page")
+        self.c.go_to(3)
+        self.e.delete_pages()
+        self.settle()
+        self.assertEqual((self.names(), self.e.number.value()), (["1", "2", "3"], 3))
+
     def thumb(self, n, mod=Qt.NoModifier):
         self.e.grid.set_current(n)
         QTest.mouseClick(self.e.grid.viewport(), Qt.LeftButton, mod, self.e.grid.cell(n).center())
