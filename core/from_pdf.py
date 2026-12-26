@@ -10,10 +10,10 @@ from pathlib import Path
 
 import pymupdf
 
-from .draw import upright
 from .flow import BULLET, Para, Picture, Table, mark_headings, read_page, table_rows
 from .job import ToolError, page_list
 from .pages import ghostscript
+from .upright import upright
 
 
 def _need_text(job, path, doc):

@@ -8,16 +8,6 @@ from .fonts import COMPLEX, LATIN, installed_font
 FAMILIES = {"Sans": "Liberation Sans", "Serif": "Liberation Serif", "Mono": "Liberation Mono"}
 
 
-def upright(page):
-    """Make a turned page a normal one that looks the same, so new things sit straight."""
-    if page.rotation:
-        page.remove_rotation()
-        # The turn is now part of the page's drawing; keep it from affecting what comes after.
-        pymupdf.TOOLS._insert_contents(page, b"q\n", False)
-        pymupdf.TOOLS._insert_contents(page, b"\nQ\n", True)
-    return page
-
-
 def measure(text, size, family="Sans", bold=False, italic=False):
     font, _ = installed_font(FAMILIES.get(family, family), bold, italic)
     return max((font.text_length(line, size) for line in text.split("\n")), default=0)

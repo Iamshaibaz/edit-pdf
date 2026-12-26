@@ -8,7 +8,7 @@ from statistics import median
 
 import pymupdf
 
-from .draw import upright
+from .upright import upright
 
 BULLET = re.compile(r"^\s*([\u2022\u25cf\u25aa\u25e6\u2023\u2043\uf0b7\u00b7]|[-\u2013*](?=\s)|\(?\d{1,2}[.)](?=\s)|\(?[a-zA-Z][.)](?=\s))\s*")
 

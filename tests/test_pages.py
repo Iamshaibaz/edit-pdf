@@ -6,9 +6,11 @@ from pathlib import Path
 
 import pymupdf
 
+from core import edit
 from core.document import NeedPassword
 from core.job import ToolError, page_list
 from core.pages import ocr_languages
+from core.upright import upright
 
 from .helpers import ToolCase, picture
 
@@ -142,6 +144,32 @@ class Edit(ToolCase):
             line = next(ln for b in page.get_text("dict")["blocks"] for ln in b.get("lines", [])
                         if "Page 1" in ln["spans"][0]["text"])
             self.assertAlmostEqual(line["dir"][0], 1, places=3)
+
+    def test_straightening_keeps_the_look(self):
+        for turn in (90, 180, 270):
+            doc = pymupdf.open()
+            page = doc.new_page()
+            page.insert_text((72, 90), "Heading", fontsize=24)
+            page.insert_text((72, 780), "cropped away", fontsize=24)
+            page.add_highlight_annot(pymupdf.Rect(72, 70, 170, 96))
+            page.add_freetext_annot(pymupdf.Rect(72, 150, 300, 200), "A note that is long enough", fontsize=14)
+            page.add_text_annot(pymupdf.Point(300, 100), "sticky")
+            page.insert_link({"kind": pymupdf.LINK_URI, "from": pymupdf.Rect(72, 70, 170, 96), "uri": "https://example.com/"})
+            edit.add_field(page, "text", (72, 300, 300, 324))
+            for field in page.widgets():
+                field.field_value = "typed answer"
+                field.update()
+            page.set_cropbox(pymupdf.Rect(40, 50, 500, 700))
+            page.set_rotation(turn)
+            page = pymupdf.open("pdf", doc.tobytes())[0]
+            look, link = page.get_pixmap(dpi=60), pymupdf.Rect(page.get_links()[0]["from"])
+            upright(page)
+            self.assertEqual(page.rotation, 0)
+            self.assertLooksLike(page.get_pixmap(dpi=60), look)
+            self.assertLess(max(abs(a - b) for a, b in zip(link, page.get_links()[0]["from"])), 0.1)
+            for field in page.widgets():
+                field.update()   # written again, as if someone had typed in it
+            self.assertLooksLike(page.get_pixmap(dpi=60), look)
 
     def test_header(self):
         page = self.pdf("header", self.report(), head_left="{file}", foot_right="\u0939\u093f\u0928\u094d\u0926\u0940 {n}")[1]

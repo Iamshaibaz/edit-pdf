@@ -10,6 +10,7 @@ import pymupdf
 
 from . import draw
 from .job import ToolError, color, is_pdf, page_list
+from .upright import upright
 
 SIZES = {"A3": (842, 1191), "A4": (595, 842), "A5": (420, 595),
          "Letter": (612, 792), "Legal": (612, 1008)}
@@ -120,7 +121,7 @@ def resize(job):
                 w, h = h, w
             new = out.new_page(width=w, height=h)
             m = float(job["margin"])
-            draw.upright(page)
+            upright(page)
             new.show_pdf_page(new.rect + (m, m, -m, -m), doc, page.number)
         out.set_toc(doc.get_toc())
         out.set_metadata(doc.metadata)
@@ -217,7 +218,7 @@ def ocr_page(page, language, force=False):
     """Lay invisible, selectable words over a scanned page. Returns how many."""
     if page.get_text().strip() and not force:
         return 0
-    draw.upright(page)
+    upright(page)
     read = page.get_textpage_ocr(flags=0, language=language, dpi=300, full=True,
                                  tessdata=ocr_folder())
     font = pymupdf.Font("helv")
@@ -285,7 +286,7 @@ def page_numbers(job):
         first, size = int(job["start"]), float(job["size"])
         for k, n in enumerate(pages):
             page = doc[n]
-            draw.upright(page)
+            upright(page)
             text = job["format"].replace("{n}", str(first + k)).replace("{total}", str(first + len(pages) - 1))
             w = draw.measure(text, size, job["font"])
             x, y = _place(page.rect, w, size, job["position"], 28)
@@ -300,7 +301,7 @@ def header_footer(job):
         size = float(job["size"])
         for n in page_list(job["pages"], len(doc)):
             page = doc[n]
-            draw.upright(page)
+            upright(page)
             for key, where in SPOTS.items():
                 text = job[key].strip()
                 for mark, value in (("{n}", n + 1), ("{total}", len(doc)), ("{file}", path.stem),
@@ -331,7 +332,7 @@ def watermark(job):
     for path, doc in job.each_pdf():
         for n in page_list(job["pages"], len(doc)):
             page = doc[n]
-            draw.upright(page)
+            upright(page)
             r = page.rect
             if stamp:
                 data, w, h = stamp
@@ -384,7 +385,7 @@ def crop(job):
         for n in page_list(job["pages"], len(doc)):
             page = doc[n]
             if job["mode"] == "auto":
-                draw.upright(page)
+                upright(page)
                 boxes = [pymupdf.Rect(b[:4]) for b in page.get_text("blocks")]
                 boxes += [pymupdf.Rect(i["bbox"]) for i in page.get_image_info()]
                 boxes += [d["rect"] for d in page.get_drawings()]
@@ -396,7 +397,7 @@ def crop(job):
                     area |= b
                 area = (area + (-12, -12, 12, 12)) & page.rect
             else:
-                draw.upright(page)
+                upright(page)
                 mm = 72 / 25.4
                 area = page.rect + (float(job["left"]) * mm, float(job["top"]) * mm,
                                     -float(job["right"]) * mm, -float(job["bottom"]) * mm)
@@ -496,7 +497,7 @@ def compare(job):
     old, new = (job.open(f) for f in job.files)
     out, changes = pymupdf.open(), 0
     a, b = ([(w[4], n, pymupdf.Rect(w[:4])) for n, page in enumerate(d)
-             for w in draw.upright(page).get_text("words", sort=True)] for d in (old, new))
+             for w in upright(page).get_text("words", sort=True)] for d in (old, new))
     marks = {0: {}, 1: {}}
     job.progress(0.2, "Comparing the text")
     for op, i1, i2, j1, j2 in SequenceMatcher(None, [w[0] for w in a], [w[0] for w in b],

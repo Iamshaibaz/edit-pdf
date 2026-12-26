@@ -11,8 +11,8 @@ import urllib.request
 
 import pymupdf
 
-from .draw import upright
 from .job import ToolError
+from .upright import upright
 
 DEFAULT = "http://localhost:1234"
 _open = urllib.request.build_opener(urllib.request.ProxyHandler({})).open   # a proxy would read the PDF's text

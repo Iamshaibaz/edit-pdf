@@ -2,6 +2,7 @@
 import pymupdf
 
 from . import draw
+from .upright import upright
 
 MARKS = {"highlight": "add_highlight_annot", "underline": "add_underline_annot", "strike": "add_strikeout_annot"}
 MOVABLE = {pymupdf.PDF_ANNOT_SQUARE, pymupdf.PDF_ANNOT_CIRCLE, pymupdf.PDF_ANNOT_INK, pymupdf.PDF_ANNOT_LINE,
@@ -44,12 +45,12 @@ def mark_text(page, kind, a, b, rgb):
 
 
 def add_text(page, point, text, **look):
-    draw.upright(page)
+    upright(page)
     draw.text_at(page, point, text, **look)
 
 
 def add_image(page, rect, data):
-    draw.upright(page)
+    upright(page)
     page.insert_image(pymupdf.Rect(rect), stream=data, keep_proportion=False)
 
 
@@ -83,13 +84,13 @@ def add_note(page, point, text):
 
 def whiteout(page, rect):
     """Paint over an area. What is below stays in the file; redact() removes it."""
-    draw.upright(page)
+    upright(page)
     page.draw_rect(pymupdf.Rect(rect), color=None, fill=(1, 1, 1))
 
 
 def redact(page, rect, fill=(0, 0, 0)):
     """Remove everything in an area: words, pictures and drawings."""
-    draw.upright(page)
+    upright(page)
     rect = pymupdf.Rect(rect)
     for annot in list(page.annots()):   # notes and marks there would still show what was below
         if annot.rect.intersects(rect):
@@ -102,14 +103,14 @@ def redact(page, rect, fill=(0, 0, 0)):
 def crop(doc, pages, rect):
     from .pages import crop_page
     for n in pages:
-        page = draw.upright(doc[n])
+        page = upright(doc[n])
         area = pymupdf.Rect(rect) & page.rect
         if area.width >= 10 and area.height >= 10:
             crop_page(page, area)
 
 
 def add_field(page, kind, rect):
-    draw.upright(page)
+    upright(page)
     rect = pymupdf.Rect(rect)
     names = {w.field_name for p in page.parent for w in p.widgets()}
     n = 1
