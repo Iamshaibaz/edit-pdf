@@ -99,7 +99,7 @@ class Organize(ToolCase):
         page = doc[0]
         page.insert_link({"kind": pymupdf.LINK_GOTO, "from": page.search_for("Visible")[0], "page": 1, "to": pymupdf.Point(72, 90)})
         page.insert_link({"kind": pymupdf.LINK_URI, "from": page.search_for("Visible")[0], "uri": "https://example.com/"})
-        doc.set_toc([[1, "Part", -1], [2, "Chapter", 2]])
+        doc.set_toc([[1, "Part", -1], [2, "Website", -1], [2, "Chapter", 2]])
         path = self.dir / "layers.pdf"
         doc.save(path)
         inked = lambda page, box: min(page.get_pixmap(clip=box).samples) < 200

@@ -441,8 +441,12 @@ class Ui(ToolCase):
         other = pymupdf.open()
         other.new_page().insert_text((72, 100), "Internal", oc=other.add_ocg("Remarks", on=False))
         other.save(self.dir / "layers.pdf")
-        self.e.insert_from(str(self.dir / "layers.pdf"))
-        self.assertTrue(self.doc()[1].get_pixmap().is_unicolor)
+        for n in (1, 2):   # the second time there is a list to add to, which some programs keep apart
+            self.e.insert_from(str(self.dir / "layers.pdf"))
+            self.assertTrue(self.doc()[1].get_pixmap().is_unicolor)
+            doc, listed = self.doc(), self.doc().get_new_xref()
+            doc.update_object(listed, doc.xref_get_key(doc.pdf_catalog(), "OCProperties")[1])
+            doc.xref_set_key(doc.pdf_catalog(), "OCProperties", f"{listed} 0 R")
 
     def test_drop_between_pages(self):
         self.open(4)

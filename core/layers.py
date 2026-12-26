@@ -4,6 +4,8 @@ MuPDF copies the layers a page uses, but not the PDF's list that says which of t
 """
 import re
 
+from . import spoken
+
 MARK, AUTO = "EditPdfLayer", "EditPdfAuto"
 REF = re.compile(r"(\d+) \d+ R\b")
 
@@ -46,8 +48,10 @@ def keep(doc):
         doc.xref_set_key(root, "OCProperties", "<</D<<>>>>")
     when = "".join(f"<</Event/{e}/Category[/{e}]/OCGs[{auto}]>>" for e in ("View", "Print")) if auto else ""
     for key, more in (("OCGs", every), ("D/ON", lists["ON"]), ("D/OFF", lists["OFF"]), ("D/Order", every), ("D/AS", when)):
-        kind, old = doc.xref_get_key(root, f"OCProperties/{key}")
+        x, path = spoken.find(doc, root, "OCProperties", *key.split("/")[:-1])
+        path += key.split("/")[-1]
+        kind, old = doc.xref_get_key(x, path)
         if kind == "xref":
             old = doc.xref_object(int(old.split()[0]), compressed=True)
         if more:
-            doc.xref_set_key(root, f"OCProperties/{key}", f"[{old[1:-1] if old[:1] == '[' else ''}{more}]")
+            doc.xref_set_key(x, path, f"[{old[1:-1] if old[:1] == '[' else ''}{more}]")

@@ -1,6 +1,7 @@
 """Tools that keep a PDF a PDF: organise, optimise, mark, protect."""
 import datetime
 import glob
+import itertools
 import os
 import re
 import subprocess
@@ -48,9 +49,10 @@ def merge(job):
 def _bookmarks(doc):
     """The bookmarks as [level, title, page]. A heading that only groups others leads to the first of them."""
     toc = [item[:3] for item in doc.get_toc()]
-    for item, below in reversed(list(zip(toc, toc[1:]))):
-        if item[2] < 1 and below[0] > item[0]:
-            item[2] = below[2]
+    for n, item in enumerate(toc):
+        if item[2] < 1:
+            below = itertools.takewhile(lambda t: t[0] > item[0], toc[n + 1:])
+            item[2] = next((t[2] for t in below if t[2] > 0), -1)
     return [item for item in toc if item[2] > 0]
 
 
