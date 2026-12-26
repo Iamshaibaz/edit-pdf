@@ -358,6 +358,22 @@ def _copy_fields(doc, page, boxes):
         doc.xref_set_key(at, key, f"[{' '.join(f'{k} 0 R' for k in refs(doc, at, key) + more)}]")
 
 
+def add_pages(doc, other, **where):
+    """insert_pdf() leaves out the replies to notes. Under another name, what makes them replies comes along."""
+    for n in range(len(other)):
+        for x in refs(other, other.page_xref(n), "Annots"):
+            for first in refs(other, x, "IRT"):
+                for at, key, value in ((x, "EditPdfReply", f"{first} 0 R"), (x, "IRT", "null"), (first, "P", "null"), (first, "Popup", "null")):
+                    other.xref_set_key(at, key, value)
+    count = doc.xref_length()
+    doc.insert_pdf(other, **where)
+    for x in range(count, doc.xref_length()):
+        kind, first = doc.xref_get_key(x, "EditPdfReply")
+        if kind == "xref":
+            doc.xref_set_key(x, "IRT", first)
+            doc.xref_set_key(x, "EditPdfReply", "null")
+
+
 def delete_pages(doc, pages):
     arrange(doc, [n for n in range(len(doc)) if n not in pages])
 

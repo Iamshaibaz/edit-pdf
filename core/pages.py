@@ -36,7 +36,7 @@ def merge(job):
             doc = pymupdf.open(convert(job, path))
         start = len(out)
         layered |= layers.mark(doc)
-        out.insert_pdf(doc)
+        edit.add_pages(out, doc)
         named = job.get("bookmarks", True)
         if named:
             toc.append([1, path.stem, start + 1])

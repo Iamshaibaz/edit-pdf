@@ -45,6 +45,17 @@ class Organize(ToolCase):
         self.assertEqual([t[1] for t in doc.get_toc() if t[0] == 1], ["a", "photo", "b"])
         self.assertIn("Chapter 1", doc[3].get_text())
 
+    def test_merge_keeps_replies(self):
+        doc = pymupdf.open()
+        page = doc.new_page()
+        for text in ("Why?", "Because"):
+            page.add_text_annot((72, 72), text)
+        first, reply = [a.xref for a in page.annots()]
+        doc.xref_set_key(reply, "IRT", f"{first} 0 R")
+        doc.save(self.dir / "notes.pdf")
+        page = self.pdf("merge", self.report("a.pdf", 1), self.dir / "notes.pdf")[1]
+        self.assertEqual([(a.info["content"], a.irt_xref > 0) for a in page.annots()], [("Why?", False), ("Because", True)])
+
     def test_split(self):
         path = self.report(pages=5)
         for options, want in (({"mode": "every", "size": 2}, [2, 2, 1]), ({"mode": "ranges", "ranges": "1-2, 5"}, [2, 1]),
