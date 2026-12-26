@@ -119,6 +119,13 @@ class Optimize(ToolCase):
         self.assertEqual(self.run_tool("compress", small, level="light"), [])
         self.assertIn("already", self.job.notes[0])
 
+    def test_compress_keeps_fax_scans_readable(self):
+        for dpi, least in ((200, 200), (300, 300), (600, 280)):
+            page = pymupdf.open(self.report(pages=1))[0].get_pixmap(dpi=dpi).pil_image().convert("1")
+            page.save(self.dir / "scan.pdf", resolution=dpi)
+            made = self.run_tool("compress", self.dir / "scan.pdf", level="strong") or [self.dir / "scan.pdf"]
+            self.assertGreaterEqual(pymupdf.open(made[0])[0].get_images()[0][2] / 8.27, least - 2, dpi)
+
     @unittest.skipUnless(ocr_languages(), "no OCR languages")
     def test_ocr(self):
         doc = pymupdf.open()

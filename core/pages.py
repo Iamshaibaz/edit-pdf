@@ -156,7 +156,9 @@ def compress(job):
     for path, doc in job.each_pdf():
         above, target, quality = LEVELS[job["level"]]
         try:
-            doc.rewrite_images(dpi_threshold=above, dpi_target=target, quality=quality)
+            doc.rewrite_images(dpi_threshold=above, dpi_target=target, quality=quality, bitonal=False)
+            # Small print in black and white has no greys to stay readable with, so it needs about 300 dots per inch.
+            doc.rewrite_images(dpi_threshold=400, dpi_target=290, quality=quality, lossy=False, lossless=False, color=False, gray=False)
         except Exception:
             job.note("Some pictures could not be made smaller.")
         try:
