@@ -421,16 +421,17 @@ def mark_headings(pages):
 
 def plain_text(page):
     """The words of a page, two columns one after the other. Only looks at the page, also when it is turned."""
-    width, texts = page.rect.width, read_blocks(page, pymupdf.TEXT_CID_FOR_UNKNOWN_UNICODE)
-    words = _words(texts)
-    if _columns(texts, width, sure=True):
-        column = _by_column([b["bbox"] for b in texts], width, _from_right(words))
-        parts = groupby(sorted(texts, key=lambda b: column(b["bbox"])), lambda b: column(b["bbox"])[:2])
-    elif page.rotation or UNSORTED.search(words):
-        # sort=True would straighten a turned page in the open document, turn Urdu around and drop the vowel signs of Hindi.
-        parts = [("", texts)]
-    else:
+    width, flags = page.rect.width, pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP
+    texts = [{"bbox": b[:4], "lines": b[4].splitlines()} for b in page.get_text("blocks", flags=flags)]
+    # sort=True would straighten a turned page in the open document, turn Urdu around and drop the vowel signs of Hindi.
+    plain = not page.rotation and not UNSORTED.search("".join(line for b in texts for line in b["lines"]))
+    if plain and not _columns(texts, width, sure=True):   # reading single letters takes much longer
         return page.get_text(sort=True)
+    texts = read_blocks(page, pymupdf.TEXT_CID_FOR_UNKNOWN_UNICODE)
+    parts = [("", texts)]
+    if _columns(texts, width, sure=True):
+        column = _by_column([b["bbox"] for b in texts], width, _from_right(_words(texts)))
+        parts = groupby(sorted(texts, key=lambda b: column(b["bbox"])), lambda b: column(b["bbox"])[:2])
     return "\n\n".join(_printed([line for b in blocks for line in b["lines"]]) for _, blocks in parts)
 
 
