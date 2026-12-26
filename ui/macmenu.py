@@ -114,5 +114,7 @@ def show_about(window):
     box.setWindowTitle(f"About {window.NAME}")
     box.setIconPixmap(QIcon(str(ROOT / "icon/edit-pdf.png")).pixmap(72, 72))
     box.setText(f"{window.NAME} {version()}".strip())
-    box.setInformativeText("Edit PDF files and convert them to and from other formats.\nYour files stay on this computer.")
+    box.setInformativeText("Edit PDF files and convert them to and from other formats.\n"
+                           "Your files stay on this computer.\n\n"
+                           "Free software under the GNU AGPL 3.0, without any warranty.")
     box.exec()

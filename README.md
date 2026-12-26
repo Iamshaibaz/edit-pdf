@@ -102,3 +102,7 @@ python3 -m venv .venv
 `core/` does the PDF work and knows nothing about windows, `ui/` is the window. `core/registry.py` lists every tool with its options, and `core/worker.py` runs one in a process of its own. Built with [PyMuPDF](https://pymupdf.readthedocs.io), [Qt for Python](https://doc.qt.io/qtforpython-6/) and [Tesseract](https://github.com/tesseract-ocr/tesseract).
 
 To publish a version, change it in `VERSION` and push a tag such as `v1.0.1`. GitHub then runs all tests on Linux and on Macs with Intel and Apple silicon, builds the disk images and publishes them.
+
+## Licence
+
+[GNU AGPL 3.0](LICENSE). You may use, change and share Blue Pencil for free. Whoever gets a changed version from you must get its source code and the same rights. [What it is made of](THIRD-PARTY.md)
