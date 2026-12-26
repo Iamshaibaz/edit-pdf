@@ -82,7 +82,7 @@ def build(window):
     for group in GROUPS:
         menu = tools.addMenu(group)
         for t in (t for t in TOOLS if t.group == group):
-            menu.addAction(icon(t.icon), t.name, lambda i=t.id: window.open_tool_here(i))
+            menu.addAction(icon(t.icon), t.name, lambda i=t.id: window.open_tool_here(i)).setData(t.icon)
 
     win = bar.addMenu("Window")
     add(win, "Minimize", window.showMinimized, "Ctrl+M")

@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 
 from PySide6.QtCore import QEasingCurve, QProcess, QPropertyAnimation, QSettings, QTimer
-from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
+from PySide6.QtGui import QAction, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QGraphicsOpacityEffect, QInputDialog, QLineEdit, QMainWindow, QMessageBox, QPushButton,
     QStackedWidget,
@@ -245,6 +245,9 @@ class Window(QMainWindow):
         for b in self.findChildren(QPushButton):   # those with a name have white or coloured icons
             if getattr(b, "icon_name", "") and (not b.objectName() or b.icon_name == "all"):
                 b.setIcon(icon(b.icon_name, size=18))
+        for a in self.findChildren(QAction):   # the tools in the menu bar of a Mac
+            if a.data():
+                a.setIcon(icon(a.data()))
         self.editor.canvas.recolor()
         if self.editor.file:
             self.editor._show_tool(self.editor.canvas.tool)

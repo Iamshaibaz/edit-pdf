@@ -822,11 +822,15 @@ class Ui(ToolCase):
         self.open()
         self.w.open_tool("rotate")
         choice = self.w.tools.findChild(Segmented)
+        marks = [a for a in self.w.findChildren(QAction) if a.data()]   # in the menu bar of a Mac
+        self.assertEqual(len(marks), len(TOOLS) if MAC else 0)
         for dark in (True, False):
             with mock.patch.object(theme, "is_dark", lambda d=dark: d):
                 self.w.recolor()
             QTest.qWait(10)
             self.assertEqual(choice.grab().toImage().pixelColor(choice.width() // 2, 1).name(), theme.C["hover"])
+            for a in marks:
+                self.assertEqual(a.icon().pixmap(20).toImage(), theme.icon(a.data()).pixmap(20).toImage())
         self.assertEqual(theme.C["bg"], theme.LIGHT["bg"])
 
     def test_asking_leaves_turned_pages_alone(self):
