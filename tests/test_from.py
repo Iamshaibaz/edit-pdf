@@ -128,6 +128,17 @@ class FromPdf(ToolCase):
             self.assertIn(want, text.read_text())
         self.assertEqual([[c.value for c in r] for r in openpyxl.load_workbook(book).worksheets[0].rows], [["נא לשלם", 1], ["सोमवार से", 2]])
 
+    def test_two_columns(self):
+        doc = pymupdf.open()
+        p = doc.new_page()
+        for y, text in ((60, "A study of tea drinking in small towns of the north"), (90, "Ann Example, Bob Sample and Carl Test, University")):
+            p.insert_textbox((60, y, 535, y + 25), text, align=1, fontsize=14)
+        for n in range(8):
+            x, y = 60 + n // 4 * 245, 130 + n % 4 * 80
+            p.insert_textbox((x, y, x + 230, y + 70), f"[{n}] " + "ordinary words that fill the narrow column " * 4)
+        for made in self.convert(doc, "pdf-text", "pdf-md"):
+            self.assertEqual(re.findall(r"\[(\d)", made.read_text().replace("\\", "")), list("01234567"), made)
+
     def test_photos_without_the_usual_start(self):
         import docx
         photo = picture("JPEG")

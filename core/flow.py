@@ -231,18 +231,39 @@ def read_page(page, pictures=True):
         for inside, lines in groupby(b["lines"], lambda line: "inside" in line):
             if not inside:   # words close to a table often share a block with its rows
                 items += _paragraphs(lines, left, right, links)
-    items.sort(key=lambda i: (round(i.box.y0), i.box.x0) if not _columns(texts, page.rect.width)
-               else (i.box.x0 > page.rect.width / 2 - 5, round(i.box.y0)))
+    width = page.rect.width
+    column = _by_column([i.box for i in items], width, _from_right(_words(texts))) if _columns(texts, width) else None
+    items.sort(key=lambda i: column(i.box) if column else (round(i.box.y0), i.box.x0))
     return _join_rows(items, left)
 
 
-def _columns(texts, width):
-    """Two columns: plenty of blocks on both halves and hardly any crossing the middle."""
-    mid = width / 2
-    l = sum(b["bbox"][2] <= mid + 5 and len(b["lines"]) > 2 for b in texts)
-    r = sum(b["bbox"][0] >= mid - 5 and len(b["lines"]) > 2 for b in texts)
-    cross = sum(b["bbox"][0] < mid - 20 and b["bbox"][2] > mid + 20 for b in texts)
-    return l >= 2 and r >= 2 and cross <= 1
+def _side(box, width):
+    """0 for the left column, 1 for the right one, -1 for what runs across the middle."""
+    return 0 if box[2] <= width / 2 + 5 else 1 if box[0] >= width / 2 - 5 else -1
+
+
+def _columns(texts, width, sure=False):
+    """Two columns: plenty of blocks on both halves, and hardly any other text but a title or an abstract."""
+    sides = [_side(b["bbox"], width) for b in texts]
+    tall = [(side, b) for side, b in zip(sides, texts) if side >= 0 and len(b["lines"]) > 2]
+    broad = [(side, b) for side, b in tall if b["bbox"][2] - b["bbox"][0] > 0.3 * width]   # not addresses or prices
+    if _both(broad) and sum(len(b["lines"]) for _, b in broad) > 0.7 * sum(len(b["lines"]) for b in texts):
+        return True
+    return not sure and _both(tall) and sides.count(-1) <= 1
+
+
+def _both(blocks):
+    return all(sum(side == n for side, _ in blocks) > 1 for n in (0, 1))
+
+
+def _by_column(boxes, width, back):
+    """Sorts by column, from the right in Hebrew or Arabic. Whatever runs across the middle ends the columns above it."""
+    tops = [box[1] for box in boxes if _side(box, width) < 0]
+
+    def key(box):
+        side = _side(box, width)
+        return sum(y <= box[1] for y in tops), 1 - side if back and side >= 0 else side, round(box[1]), box[0]
+    return key
 
 
 def _paragraphs(lines, left, right, links):
@@ -332,12 +353,18 @@ def mark_headings(pages):
 
 
 def plain_text(page):
-    """The words of a page. Only looks at it, also when it is turned."""
-    texts = read_blocks(page, pymupdf.TEXT_CID_FOR_UNKNOWN_UNICODE)
-    if page.rotation or UNSORTED.search(_words(texts)):
+    """The words of a page, two columns one after the other. Only looks at the page, also when it is turned."""
+    width, texts = page.rect.width, read_blocks(page, pymupdf.TEXT_CID_FOR_UNKNOWN_UNICODE)
+    words = _words(texts)
+    if _columns(texts, width, sure=True):
+        column = _by_column([b["bbox"] for b in texts], width, _from_right(words))
+        parts = groupby(sorted(texts, key=lambda b: column(b["bbox"])), lambda b: column(b["bbox"])[:2])
+    elif page.rotation or UNSORTED.search(words):
         # sort=True would straighten a turned page in the open document, turn Urdu around and drop the vowel signs of Hindi.
-        return _printed([line for b in texts for line in b["lines"]])
-    return page.get_text(sort=True)
+        parts = [("", texts)]
+    else:
+        return page.get_text(sort=True)
+    return "\n\n".join(_printed([line for b in blocks for line in b["lines"]]) for _, blocks in parts)
 
 
 def _printed(lines):
