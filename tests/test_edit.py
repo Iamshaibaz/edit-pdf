@@ -65,7 +65,7 @@ class EditPage(ToolCase):
             edit.move_annot(page, xref, 20, 30)
             now = edit.annot_at(page, (point[0] + 20, point[1] + 30))
             self.assertEqual((now[3], now[4]), (kind, note))
-            self.assertLess(abs(now[1].x0 - box.x0 - 20) + abs(now[1].y0 - box.y0 - 30), 3, kind)
+            self.assertLess(max(abs(p - q) for p, q in zip(now[1], box + (20, 30, 20, 30))), 0.1, kind)   # and no larger
         for a in [a.xref for a in page.annots()]:
             edit.delete_annot(page, a)
         self.assertEqual(list(self.save().annots()), [])

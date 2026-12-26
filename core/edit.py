@@ -233,14 +233,10 @@ def set_note(page, xref, text):
 def move_annot(page, xref, dx, dy):
     a, m, doc = _annot(page, xref), page.derotation_matrix, page.parent
     step = pymupdf.Point(dx, dy) * m - pymupdf.Point(0, 0) * m
-    if a.type[0] not in (pymupdf.PDF_ANNOT_LINE, pymupdf.PDF_ANNOT_INK):
-        a.set_rect(a.rect + (step.x, step.y, step.x, step.y))
-        a.update()
-        return
-    # These are made of points, which have to move along with the box. The stored look follows the box by
-    # itself, so it is not drawn again: strength, dashes and line ends stay as they were.
+    # Lines and strokes are made of points, which have to move along with the box. The stored look follows the box
+    # by itself, so it is not drawn again: strength, dashes, line ends and size stay as they were.
     drawn, step = doc.xref_get_key(xref, "AP/N")[0] == "xref", step / draw.unit(page)
-    for key in ("Rect", "L", "InkList"):
+    for key in ("Rect", "L", "InkList", "CL"):
         kind, value = doc.xref_get_key(xref, key)
         if kind == "array" and not REF.search(value):
             doc.xref_set_key(xref, key, PAIR.sub(lambda p: f"{float(p[1]) + step.x:g} {float(p[2]) - step.y:g}", value))
