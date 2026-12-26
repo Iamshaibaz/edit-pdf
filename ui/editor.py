@@ -603,7 +603,7 @@ class Editor(QWidget):
         if len(pages) >= len(self.file.doc):
             self.said.emit("A PDF needs at least one page", "close")
             return
-        if self.change(lambda doc: doc.delete_pages(pages)):
+        if self.change(lambda doc: edit.delete_pages(doc, pages)):
             self.grid.choose([])
             self.said.emit(keys(f"{len(pages)} pages deleted. Ctrl+Z brings them back." if len(pages) > 1
                                 else f"Page {pages[0] + 1} deleted. Ctrl+Z brings it back."), "trash")
@@ -625,7 +625,7 @@ class Editor(QWidget):
         path = self.ask_name("Save these pages as", start)
         if path:
             copy = PdfFile(self.file.load(self.file.snapshot()), None, self.file.password)
-            copy.doc.select(pages)
+            edit.take_pages(copy.doc, pages)
             try:
                 copy.save(path)
                 self.said.emit(f"Saved {path.name}", "check")

@@ -14,7 +14,8 @@ INNER = rb"(?:" + STRING + rb"|[^<>()])*"
 PART = re.compile(rb"<<(?:" + STRING + rb"|<<" + INNER + rb">>|[^<>()])*>>\s*BDC(\s*EMC)?", re.S)   # the copy stands on the page itself
 NAMED = re.compile(rb"/([^\s/<>()\[\]{}%]+)\s+BDC\s*EMC")                           # it stands in a list, and nothing is shown any more
 UP = re.compile(r"/P (\d+) \d+ R")
-NOTED = re.compile(r"/(?:ActualText|Alt|E|T)\s*[(<]")
+ON = re.compile(r"/(?:Pg|Obj) (\d+) \d+ R")
+NOTED = re.compile(r"/(ActualText|Alt|E|T)\s*[(<]")
 
 
 def words_on(page):
@@ -104,3 +105,31 @@ def forget_tags(doc, words, page=None):
                 kind, said = doc.xref_get_key(x, key) if f"/{key}" in tag else ("null", "")
                 if kind == "string" and _holds(said, words) and doc.xref_get_key(x, "S")[0] == "name":
                     doc.xref_set_key(x, key, "null")
+
+
+def forget_pages(doc, gone):
+    """The same for what stood on pages, or in notes, that are gone. These are their numbers."""
+    if doc.xref_get_key(doc.pdf_catalog(), "StructTreeRoot")[0] == "null":
+        return
+    lost, kept, notes, above = set(), set(), {}, {}
+    for x in range(1, doc.xref_length()):
+        tag = doc.xref_object(x, compressed=True)
+        if up := UP.search(tag):
+            above[x] = int(up[1])
+        if found := NOTED.findall(tag):
+            notes[x] = found
+        for n in ON.findall(tag):
+            (lost if int(n) in gone else kept).add(x)
+
+    def parts(tags):
+        """These tags and all they are part of."""
+        found = set()
+        for x in tags:
+            while x and x not in found:
+                found.add(x)
+                x = above.get(x)
+        return found
+    for x in notes.keys() & (lost | parts(lost) - parts(kept)):
+        if doc.xref_get_key(x, "S")[0] == "name":
+            for key in notes[x]:
+                doc.xref_set_key(x, key, "null")

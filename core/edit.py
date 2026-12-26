@@ -95,7 +95,7 @@ def whiteout(page, rect):
 def _refs(doc, xref, key):
     """The numbers of the objects a key names, such as a field's /Kids."""
     kind, value = doc.xref_get_key(xref, key)
-    if kind == "xref" and key == "Kids":
+    if kind == "xref" and key in ("Kids", "Annots"):
         value = doc.xref_object(int(value.split()[0]), compressed=True)
     return [int(n) for n in re.findall(r"(\d+) \d+ R", value)]
 
@@ -302,5 +302,67 @@ def move_pages(doc, pages, before):
     """Move pages in front of the page now at `before`. Returns where the first one went."""
     order = [n for n in range(len(doc)) if n not in pages]
     spot = sum(n < before for n in order)
-    doc.select(order[:spot] + sorted(pages) + order[spot:])
+    arrange(doc, order[:spot] + sorted(pages) + order[spot:])
     return spot
+
+
+def delete_pages(doc, pages):
+    arrange(doc, [n for n in range(len(doc)) if n not in pages])
+
+
+def take_pages(doc, pages):
+    """Make a PDF of just these pages. What belongs to the whole file, such as attachments, stays behind."""
+    arrange(doc, pages)
+    root = doc.pdf_catalog()
+    for key in ("Names/EmbeddedFiles", "AF", "Collection", "OpenAction", "PageLabels"):
+        if doc.xref_get_key(root, key)[0] != "null":
+            doc.xref_set_key(root, key, "null")
+
+
+def arrange(doc, order):
+    """Keep only these pages, in this order, with nothing of the others left in the file.
+
+    PyMuPDF's select() would also drop the form, attachments, page labels, language and links to named places."""
+    out = set(range(len(doc))) - set(order)
+    sheets = [doc.page_xref(n) for n in range(len(doc))]
+    kids = [sheets[n] for n in order]
+    kept = {*kids}.union(*(_refs(doc, x, "Annots") for x in kids))   # one object can be used on several pages
+    gone = {x for n in out for x in (sheets[n], *(a[0] for a in doc[n].annot_xrefs()))} - kept - {0}
+    if out:
+        for n in out:
+            drop_fields(doc[n], lambda w: w.xref not in kept)
+        _drop_bookmarks(doc, out)
+        doc._remove_links_to(out)
+    pdf, mu = pymupdf._as_pdf_document(doc), pymupdf.mupdf
+    top = int(doc.xref_get_key(doc.pdf_catalog(), "Pages")[1].split()[0])
+    for x in {*kids}:   # size, turn and fonts may come from the group a page is in
+        mu.pdf_flatten_inheritable_page_items(mu.pdf_new_indirect(pdf, x, 0))
+        doc.xref_set_key(x, "Parent", f"{top} 0 R")
+    doc.xref_set_key(top, "Kids", f"[{' '.join(f'{x} 0 R' for x in kids)}]")
+    doc.xref_set_key(top, "Count", str(len(kids)))
+    if pdf.m_internal.rev_page_map:
+        mu.ll_pdf_drop_page_tree(pdf.m_internal)
+    doc._reset_page_refs()
+    if gone:
+        spoken.forget_pages(doc, gone)
+    for x in gone:   # names, tags and the like still point there
+        doc.update_object(x, "<<>>")
+
+
+def _drop_bookmarks(doc, out):
+    """Take away the bookmarks of these pages, except where others below them stay."""
+    toc = list(zip(doc.get_toc(), doc.get_outline_xrefs()))
+    for ((level, _, page, *_), x), after in reversed(list(zip(toc, [t[0][0] for t in toc[1:]] + [0]))):
+        if page - 1 not in out and (page > 0 or after <= level):   # a heading may only group those below it
+            continue
+        up, before, below = (_refs(doc, x, key) for key in ("Parent", "Prev", "Next"))
+        if _refs(doc, x, "First") or not up:
+            doc._remove_toc_item(x)
+            continue
+        for at, key, to in ((before or up, "Next" if before else "First", below), (below or up, "Prev" if below else "Last", before)):
+            doc.xref_set_key(at[0], key, f"{to[0]} 0 R" if to else "null")
+        while up:   # how many are unfolded below; less than none means folded
+            count = int(doc.xref_get_key(up[0], "Count")[1].replace("null", "0"))
+            if count:
+                doc.xref_set_key(up[0], "Count", str(count - 1 if count > 0 else count + 1))
+            up = _refs(doc, up[0], "Parent") if count > 0 else []

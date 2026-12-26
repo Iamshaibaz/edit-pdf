@@ -249,6 +249,54 @@ class EditPage(ToolCase):
         self.assertEqual(edit.move_pages(self.doc, [1, 2], 0), 0)
         self.assertEqual(order(), ["3", "1", "2"])
 
+    def test_pages_go_and_move_without_harm(self):
+        def paper():
+            doc = pymupdf.open()
+            for text in ("One", "Secret two", "Three", "Four"):
+                page = doc.new_page()
+                page.insert_text((72, 100), text)
+                edit.add_field(page, "text", (72, 200, 200, 220))
+                edit.fill(page, next(page.widgets()).xref, f"{text} answer")
+            for n in (1, 2):
+                doc[0].insert_link({"kind": pymupdf.LINK_GOTO, "from": pymupdf.Rect(72, 90 * n, 100, 90 * n + 10), "page": n, "to": pymupdf.Point(0, 0)})
+            doc.set_toc([[1, "Part", 2], [2, "Secret", 2], [2, "Three", 3], [1, "Secret end", 2]])
+            doc.embfile_add("list.txt", b"-")
+            root, sheets = doc.pdf_catalog(), [p.xref for p in doc]
+            tree, part, *tags = [doc.get_new_xref() for _ in range(5)]
+            doc.update_object(tree, f"<</Type/StructTreeRoot/K {part} 0 R>>")
+            doc.update_object(part, f"<</S/Sect/P {tree} 0 R/T(Part)/K[{' '.join(f'{x} 0 R' for x in tags)}]>>")
+            for tag, sheet, about in zip(tags, sheets, ("One", "Secret", "Three")):
+                doc.update_object(tag, f"<</S/Figure/P {part} 0 R/Pg {sheet} 0 R/Alt({about})>>")
+            doc.xref_set_key(root, "StructTreeRoot", f"{tree} 0 R")
+            doc.xref_set_key(root, "Names/Dests", f"<</Names[(here)[{sheets[1]} 0 R/Fit]]>>")
+            doc.xref_set_key(root, "Lang", "(en)")
+            return doc
+
+        def saved(doc):
+            doc = pymupdf.open("pdf", doc.tobytes(garbage=3))
+            everything = b"".join(doc.xref_object(x).encode() + (doc.xref_stream(x) or b"") for x in range(1, doc.xref_length()))
+            return doc, everything.count(b"Secret") + everything.count(b"Secret".hex().encode())
+        words = lambda doc: [p.get_text().split()[0] for p in doc]
+        self.assertGreater(saved(paper())[1], 5)
+        for act, order, files in ((lambda doc: edit.delete_pages(doc, [1]), ["One", "Three", "Four"], ["list.txt"]),
+                                  (lambda doc: edit.take_pages(doc, [2, 0, 0]), ["Three", "One", "One"], [])):
+            doc = paper()
+            act(doc)
+            doc, secrets = saved(doc)
+            self.assertEqual((words(doc), secrets, doc.embfile_names()), (order, 0, files))
+            self.assertEqual([t[:2] for t in doc.get_toc()], [[1, "Part"], [2, "Three"]])
+            self.assertEqual([k["page"] for k in doc[order.index("One")].get_links()], [order.index("Three")])
+            self.assertEqual(next(doc[0].widgets()).field_value, f"{order[0]} answer")
+            self.assertTrue(doc.is_form_pdf)
+            self.assertEqual(sum("/Alt (" in doc.xref_object(x) for x in range(1, doc.xref_length())), 2)
+        doc = paper()
+        before = set(doc.xref_get_keys(doc.pdf_catalog()))
+        edit.move_pages(doc, [0], 4)
+        doc, _ = saved(doc)
+        self.assertEqual((words(doc), doc.embfile_names()), (["Secret", "Three", "Four", "One"], ["list.txt"]))
+        self.assertLessEqual(before, set(doc.xref_get_keys(doc.pdf_catalog())))
+        self.assertEqual([k["page"] for k in doc[3].get_links()], [0, 1])
+
 
 if __name__ == "__main__":
     unittest.main()

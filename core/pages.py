@@ -49,8 +49,8 @@ def merge(job):
 
 
 def _pick(job, path, pages, target):
-    doc = job.open(path)   # select() keeps bookmarks, links and the password
-    doc.select(pages)
+    doc = job.open(path)
+    edit.take_pages(doc, pages)
     return job.save(doc, target)
 
 
@@ -91,10 +91,10 @@ def remove_pages(job):
         if not job["pages"].strip():
             raise ToolError("Write which pages to remove, for example 2, 5-7.")
         gone = set(page_list(job["pages"], len(doc)))
-        left = [n for n in range(len(doc)) if n not in gone]
-        if not left:
+        if len(gone) == len(doc):
             raise ToolError("That would remove every page.")
-        _pick(job, path, left, job.out(path, " - pages removed"))
+        edit.delete_pages(doc, gone)
+        job.save(doc, job.out(path, " - pages removed"))
 
 
 def extract_pages(job):
