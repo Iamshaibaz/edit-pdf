@@ -1,19 +1,24 @@
 """The editor: toolbar, page overview, the pages, and the assistant."""
+import os
 from pathlib import Path
 
 import pymupdf
-from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QSettings, Qt, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QCursor, QKeySequence
-from PySide6.QtWidgets import QApplication, QFileDialog, QFrame, QHBoxLayout, QLineEdit, QMenu, QSpinBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QApplication, QFileDialog, QFrame, QHBoxLayout, QLineEdit, QMenu, QPlainTextEdit, QSpinBox, QTextEdit, QVBoxLayout, QWidget,
+)
 
-from core import edit, textedit
+from core import edit, layers, textedit
 from core.document import PdfFile, open_pdf
+from core.flow import plain_text
+from core.system import MAC, keys
 
 from .assistant import Assistant
 from .canvas import MARKS, Canvas
 from .pagegrid import PageGrid
 from .theme import icon
-from .widgets import Choice, IconButton, Segmented, Swatches, button, clear, divider, label, shortcut, spacer
+from .widgets import Choice, IconButton, Name, Segmented, Swatches, button, clear, divider, label, shortcut, spacer, sure
 
 INKS = ["#ff3b30", "#ff9500", "#34c759", "#0a84ff", "#af52de", "#1d1d1f"]
 PENS = ["#ffd60a", "#7ee787", "#7cc7ff", "#ffa7c4", "#ffb86b"]
@@ -77,7 +82,7 @@ class Editor(QWidget):
         tools = QHBoxLayout(self.pagebar)
         tools.setContentsMargins(10, 8, 10, 6)
         tools.setSpacing(2)
-        self.big = [label("Drag pages to reorder them. Ctrl or Shift picks several.", "dim"), spacer()]
+        self.big = [label(keys("Drag pages to reorder them. Ctrl or Shift picks several."), "dim"), spacer()]
         for w in self.big:
             tools.addWidget(w)
         for name, tip, slot in (("rotate", "Turn right", lambda: self.rotate(90)), ("copy", "Duplicate", self.duplicate),
@@ -93,7 +98,7 @@ class Editor(QWidget):
         self.canvas = Canvas()
         middle.addWidget(self.canvas, 1)
         self.assistant = Assistant()
-        self.assistant.get_pages = lambda: [p.get_text(sort=True) for p in self.file.doc]
+        self.assistant.get_pages, self.texts = self._texts, (None, [])
         self.assistant.closed.connect(lambda: self.show_assistant(False))
         self.assistant.hide()
         middle.addWidget(self.assistant)
@@ -110,6 +115,7 @@ class Editor(QWidget):
         c.placed.connect(lambda: self.set_tool("select"))
         c.tool_done.connect(lambda: self.set_tool("select"))
         c.selected.connect(self._selection)
+        c.verticalScrollBar().valueChanged.connect(self._read_on, Qt.QueuedConnection)   # zooming passes other places on its way
         self.grid.opened.connect(lambda n: c.go_to(n))
         self.grid.moved.connect(self.move_pages)
         self.grid.menu.connect(self.page_menu)
@@ -126,7 +132,7 @@ class Editor(QWidget):
         row.addWidget(IconButton("home", "All tools", self.home.emit))
         self.side_button = IconButton("sidebar", "Page overview", self.toggle_side)
         row.addWidget(self.side_button)
-        self.name = label("", "h3")
+        self.name = Name()
         self.name.setContentsMargins(8, 0, 0, 0)
         self.name.setMinimumWidth(60)
         self.name.setMaximumWidth(260)
@@ -144,17 +150,17 @@ class Editor(QWidget):
             self.buttons[tool] = b
             row.addWidget(b)
         row.addWidget(spacer())
-        self.undo_button = IconButton("undo", "Undo (Ctrl+Z)", self.undo)
-        self.redo_button = IconButton("redo", "Redo (Ctrl+Shift+Z)", self.redo)
+        self.undo_button = IconButton("undo", keys("Undo (Ctrl+Z)"), self.undo)
+        self.redo_button = IconButton("redo", keys("Redo (Ctrl+Shift+Z)"), self.redo)
         row.addWidget(self.undo_button)
         row.addWidget(self.redo_button)
-        row.addWidget(IconButton("search", "Find (Ctrl+F)", self.find))
+        row.addWidget(IconButton("search", keys("Find (Ctrl+F)"), self.find))
         self.ai_button = IconButton("sparkle", "Assistant: summarize and ask", lambda: self.show_assistant(self.assistant.isHidden()))
         row.addWidget(self.ai_button)
         row.addSpacing(6)
         self.save_button = button("Save", self.save, "primary")
         self.save_button.setMinimumWidth(70)
-        self.save_button.setToolTip("Save (Ctrl+S). Save as: Ctrl+Shift+S")
+        self.save_button.setToolTip(keys("Save (Ctrl+S). Save as: Ctrl+Shift+S"))
         row.addWidget(self.save_button)
         return bar
 
@@ -173,9 +179,9 @@ class Editor(QWidget):
         self.total = label("", "dim")
         self.percent = button("100%", self.zoom_menu, "link")
         self.percent.setMinimumWidth(56)
-        for w in (self.number, self.total, divider(), IconButton("minus", "Zoom out (Ctrl+-)", lambda: self.canvas.set_zoom(self.canvas.zoom / 1.2), size=16),
-                  self.percent, IconButton("plus", "Zoom in (Ctrl++)", lambda: self.canvas.set_zoom(self.canvas.zoom * 1.2), size=16),
-                  IconButton("fit", "Fit width (Ctrl+0)", lambda: self.canvas.fit_page("width"), size=16)):
+        for w in (self.number, self.total, divider(), IconButton("minus", keys("Zoom out (Ctrl+-)"), lambda: self.canvas.set_zoom(self.canvas.zoom / 1.2), size=16),
+                  self.percent, IconButton("plus", keys("Zoom in (Ctrl++)"), lambda: self.canvas.set_zoom(self.canvas.zoom * 1.2), size=16),
+                  IconButton("fit", keys("Fit width (Ctrl+0)"), lambda: self.canvas.fit_page("width"), size=16)):
             row.addWidget(w)
 
     def _findbar(self):
@@ -198,24 +204,30 @@ class Editor(QWidget):
         self.findbar.hide()
 
     def _shortcuts(self):
-        def add(keys, slot):
-            for key in keys if isinstance(keys, tuple) else (keys,):
+        self.keys = {}   # by name, for the menu bar of the Mac
+
+        def add(name, slot, *combinations):
+            for key in combinations:
                 a = QAction(self)
                 a.setShortcut(QKeySequence(key))
                 a.setShortcutContext(Qt.WidgetWithChildrenShortcut)
                 a.triggered.connect(lambda: slot())
                 self.addAction(a)
+                self.keys.setdefault(name, a)
         for t in filter(None, TOOLS):
-            add(t[3], lambda t=t[0]: self.set_tool(t))
+            add(t[0], lambda t=t[0]: self.set_tool(t), t[3])
         z = self.canvas
-        for keys, slot in (("Ctrl+Z", self.undo), (("Ctrl+Shift+Z", "Ctrl+Y"), self.redo), ("Ctrl+S", self.save), ("Ctrl+Shift+S", self.save_as),
-                           ("Ctrl+F", self.find), ("Ctrl+C", z.copy), (("Ctrl++", "Ctrl+=", "+"), lambda: z.set_zoom(z.zoom * 1.2)),
-                           (("Ctrl+-", "-"), lambda: z.set_zoom(z.zoom / 1.2)), ("Ctrl+0", lambda: z.fit_page("width")), ("Ctrl+1", lambda: z.set_zoom(1)),
-                           ("R", lambda: self.rotate(90)), ("Shift+R", lambda: self.rotate(-90)), ("Ctrl+Up", lambda: self.shift(-1)),
-                           ("Ctrl+Down", lambda: self.shift(1)), ("Ctrl+I", self.insert_file)):
-            add(keys, slot)
+        for name, slot, *combinations in (
+                ("undo", self.undo, "Ctrl+Z"), ("redo", self.redo, "Ctrl+Shift+Z", "Ctrl+Y"), ("save", self.save, "Ctrl+S"),
+                ("save_as", self.save_as, "Ctrl+Shift+S"), ("find", self.find, "Ctrl+F"), ("copy", self.copy, "Ctrl+C"),
+                ("zoom_in", lambda: z.set_zoom(z.zoom * 1.2), "Ctrl++", "Ctrl+=", "+"), ("zoom_out", lambda: z.set_zoom(z.zoom / 1.2), "Ctrl+-", "-"),
+                ("fit", lambda: z.fit_page("width"), "Ctrl+0"), ("actual", lambda: z.set_zoom(1), "Ctrl+1"),
+                ("right", lambda: self.rotate(90), "R"), ("left", lambda: self.rotate(-90), "Shift+R"), ("up", lambda: self.shift(-1), "Ctrl+Up"),
+                ("down", lambda: self.shift(1), "Ctrl+Down"), ("insert", self.insert_file, "Ctrl+I")):
+            add(name, slot, *combinations)
         # Delete removes pages only while the overview has the focus, a note or shape otherwise.
-        shortcut(self.grid, "Delete", self.delete_pages, Qt.WidgetShortcut)
+        for key in ("Delete", "Backspace") if MAC else ("Delete",):   # the big key on a Mac says delete, but is Backspace
+            shortcut(self.grid, key, self.delete_pages, Qt.WidgetShortcut)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -239,7 +251,7 @@ class Editor(QWidget):
         self.file, self.warned = file, False
         self.canvas.forget()
         self.grid.doc = None
-        self.grid.chosen, self.grid.current = set(), 0
+        self.grid.chosen, self.grid.current, self.grid.anchor = set(), 0, 0
         self.assistant.reset()
         self._find_close()
         self.canvas.fit = "width"
@@ -256,6 +268,7 @@ class Editor(QWidget):
     def show_doc(self, touched=None):
         doc = self.file.doc
         self.canvas.set_doc(doc, touched)
+        self.found.setText("")
         self.grid.set_doc(doc, touched)
         self.number.setMaximum(len(doc))
         self.total.setText(f"of {len(doc)}")
@@ -268,7 +281,7 @@ class Editor(QWidget):
         self.redo_button.setEnabled(self.file.can_redo)
         self.save_button.setEnabled(self.file.dirty or not self.file.path)
         name = self.file.path.name if self.file.path else "Untitled.pdf"
-        self.name.setText(self.name.fontMetrics().elidedText(name, Qt.ElideMiddle, 240))
+        self.name.setText(name)
         self.name.setToolTip(str(self.file.path or ""))
         self.title_changed.emit()
 
@@ -278,9 +291,16 @@ class Editor(QWidget):
         self.number.blockSignals(False)
         self.grid.set_current(n)
 
+    def _read_on(self):
+        """The page buttons work on a page that was only clicked while it is in sight, then on the one being read."""
+        if self.grid.passing and not self.organizing and not self.grid.chosen & set(self.canvas.visible(self.canvas.goal)):
+            self.grid.choose([])
+
     # ---- changing ----
     def change(self, work, touched=None, message=""):
         """Run work(document) as one undo step; if it fails, nothing changes."""
+        if not self.canvas.finish():   # words still being typed belong to the page as it is now
+            return False
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             self.file.begin(self.canvas.current)
@@ -302,7 +322,8 @@ class Editor(QWidget):
     def _warn_signed(self):
         if self.file.signed and not self.warned:
             self.warned = True
-            self.said.emit("This PDF has a digital signature. Saving changes makes it invalid.", "lock")
+            # later, or the message about the change itself would take its place at once
+            QTimer.singleShot(0, self, lambda: self.said.emit("This PDF has a digital signature. Saving changes makes it invalid.", "lock"))
 
     def replace_text(self, n, line, text):
         QApplication.setOverrideCursor(Qt.WaitCursor)
@@ -312,7 +333,9 @@ class Editor(QWidget):
         except Exception as ex:
             self.file.cancel()
             self.show_doc([n])
-            self.said.emit(str(ex) if isinstance(ex, textedit.EditError) else f"This text could not be edited: {ex}", "close")
+            why = str(ex) if isinstance(ex, textedit.EditError) else f"This text could not be edited: {ex}."
+            self.said.emit(f"{why.removesuffix('.')}. Esc brings the old text back.", "close")
+            self.canvas.open_line(n, line, text)
             return
         finally:
             QApplication.restoreOverrideCursor()
@@ -332,23 +355,47 @@ class Editor(QWidget):
         self._back(self.file.redo)
 
     def _back(self, step):
-        self.canvas.finish()
-        page = step(self.canvas.current)
+        if not self.canvas.finish():
+            return
+        try:
+            page = step(self.canvas.current)
+        except OSError as ex:   # a very large file needs room on the disk for this
+            return self.said.emit(f"That could not be done: {ex.strerror}", "close")
         if page is not None:
+            self.grid.choose([])   # the same numbers may be other pages now
             self.show_doc()
             if page != self.canvas.current:
                 self.canvas.go_to(page)
 
     # ---- saving ----
     def save(self):
-        self.canvas.finish()
-        return self.save_to(self.file.path) if self.file.path else self.save_as()
+        if not self.canvas.finish():
+            return False
+        path = self.file.path
+        if not path:
+            return self.save_as()
+        replaced = self.file.replaced
+        if not self.file.dirty and not replaced and os.path.exists(path):
+            self.said.emit("Nothing to save", "check")
+            return True
+        if replaced and not sure(self, f"{path.name} was changed by another program since you opened it. Replace that version with yours?"):
+            return False
+        return self.save_to(path)
 
     def save_as(self):
-        self.canvas.finish()
+        if not self.canvas.finish():
+            return False
         start = self.file.path or Path(QSettings().value("folder", str(Path.home()))) / "Untitled.pdf"
-        path, _ = QFileDialog.getSaveFileName(self, "Save PDF", str(start), "PDF (*.pdf)")
-        return bool(path) and self.save_to(Path(path if path.lower().endswith(".pdf") else path + ".pdf"))
+        path = self.ask_name("Save PDF", start)
+        return bool(path) and self.save_to(path)
+
+    def ask_name(self, title, start):
+        """Where to save, always with .pdf at the end. None when it was cancelled."""
+        path, _ = QFileDialog.getSaveFileName(self, title, str(start), "PDF (*.pdf)")
+        if not path or path.lower().endswith(".pdf"):
+            return Path(path) if path else None
+        path = Path(path + ".pdf")   # the dialog only looked for a file with the name as it was typed
+        return path if not os.path.lexists(path) or sure(self, f"{path.name} already exists. Replace it?") else None
 
     def save_to(self, path):
         try:
@@ -499,6 +546,8 @@ class Editor(QWidget):
 
     # ---- pages ----
     def organize(self, on):
+        if on and not self.canvas.finish():
+            return
         self.organizing = on
         if on:
             self.set_tool("select")
@@ -532,10 +581,12 @@ class Editor(QWidget):
     def move_pages(self, pages, before):
         spot = []
         if self.change(lambda doc: spot.append(edit.move_pages(doc, pages, before))):
-            self.grid.choose(range(spot[0], spot[0] + len(pages)))
+            self.grid.choose(range(spot[0], spot[0] + len(pages)), len(pages) == 1)
             self.canvas.go_to(spot[0])
 
     def shift(self, step):
+        if isinstance(QApplication.focusWidget(), (QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox)):
+            return   # there the same keys move the cursor
         pages = self.grid.pages()
         before = pages[0] - 1 if step < 0 else pages[-1] + 2
         if 0 <= before <= len(self.file.doc):
@@ -554,30 +605,32 @@ class Editor(QWidget):
         if len(pages) >= len(self.file.doc):
             self.said.emit("A PDF needs at least one page", "close")
             return
-        if self.change(lambda doc: doc.delete_pages(pages)):
+        if self.change(lambda doc: edit.delete_pages(doc, pages)):
             self.grid.choose([])
-            self.said.emit(f"{len(pages)} pages deleted. Ctrl+Z brings them back." if len(pages) > 1
-                           else "Page deleted. Ctrl+Z brings it back.", "trash")
+            self.said.emit(keys(f"{len(pages)} pages deleted. Ctrl+Z brings them back." if len(pages) > 1
+                                else f"Page {pages[0] + 1} deleted. Ctrl+Z brings it back."), "trash")
 
     def duplicate(self):
         pages = self.grid.pages()
 
         def copy(doc):
             for k, n in enumerate(pages):
-                doc.fullcopy_page(n, pages[-1] + 1 + k if pages[-1] + 1 + k < len(doc) else -1)
+                edit.copy_page(doc, n, pages[-1] + 1 + k)
         self.change(copy)
 
     def extract(self):
+        if not self.canvas.finish():
+            return
         pages = self.grid.pages()
         stem = (self.file.path or Path("Untitled.pdf")).stem
         start = (self.file.path.parent if self.file.path else Path.home()) / f"{stem} - pages.pdf"
-        path, _ = QFileDialog.getSaveFileName(self, "Save these pages as", str(start), "PDF (*.pdf)")
+        path = self.ask_name("Save these pages as", start)
         if path:
-            copy = PdfFile(self.file.load(self.file.snapshot()), None, self.file.password)
-            copy.doc.select(pages)
             try:
+                copy = PdfFile(self.file.load(self.file.snapshot()), None, self.file.password)
+                edit.take_pages(copy.doc, pages)
                 copy.save(path)
-                self.said.emit(f"Saved {Path(path).name}", "check")
+                self.said.emit(f"Saved {path.name}", "check")
             except OSError as ex:
                 self.said.emit(f"Could not save: {ex.strerror}", "close")
 
@@ -590,8 +643,9 @@ class Editor(QWidget):
     def insert_blank(self):
         after = self.grid.pages()[-1]
         r = self.file.doc[after].rect
-        self.change(lambda doc: doc.new_page(after + 1, r.width, r.height))
-        self.canvas.go_to(after + 1)
+        if self.change(lambda doc: doc.new_page(after + 1, r.width, r.height)):
+            self.grid.choose([after + 1], True)
+            self.canvas.go_to(after + 1)
 
     def insert_file(self):
         path, _ = QFileDialog.getOpenFileName(self, "Add pages from", "", "PDF and pictures (*.pdf *.png *.jpg *.jpeg *.webp *.tif *.tiff *.heic)")
@@ -607,9 +661,17 @@ class Editor(QWidget):
             else:
                 from core.to_pdf import add_image
                 other = pymupdf.open()
-                add_image(other, path, {"size": "A4"})
-            doc.insert_pdf(other, start_at=after + 1)
+                try:
+                    add_image(other, path, {"size": "A4"})
+                except OSError:   # its own words are about something in memory
+                    raise ValueError(f"{Path(path).name} could not be read; it may be damaged.") from None
+            hidden = layers.mark(other)
+            edit.add_pages(doc, other, start_at=after + 1)
+            if hidden:
+                layers.keep(doc)
+                self.file.doc = self.file.load(self.file.snapshot())   # an open PDF reads its list of layers only once
         if self.change(insert):
+            self.grid.choose([after + 1], True)
             self.canvas.go_to(after + 1)
 
     def page_menu(self, pos):
@@ -642,6 +704,11 @@ class Editor(QWidget):
             menu.addAction(f"{z}%", lambda z=z: c.set_zoom(z / 100))
         menu.exec(self.percent.mapToGlobal(QPoint(0, -menu.sizeHint().height() - 6)))
 
+    def copy(self):
+        """Words chosen on the page, or in a text field when the cursor is in one."""
+        w = QApplication.focusWidget()
+        w.copy() if isinstance(w, (QLineEdit, QTextEdit, QPlainTextEdit)) else self.canvas.copy()
+
     def find(self):
         if self.organizing:
             self.organize(False)
@@ -667,6 +734,16 @@ class Editor(QWidget):
         self.found.setText("")
         self.canvas.search("")
         self.canvas.setFocus()
+
+    def _texts(self):
+        """The words of every page. Reading a long file takes seconds, so they are kept until it changes."""
+        if self.texts[0] != self.canvas.version:
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                self.texts = self.canvas.version, [plain_text(p) for p in self.file.doc]
+            finally:
+                QApplication.restoreOverrideCursor()
+        return self.texts[1]
 
     def show_assistant(self, on):
         self.assistant.setVisible(on)

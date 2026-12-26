@@ -64,7 +64,8 @@ TOOLS = (
          (Opt("device", "scanner", "Scanner"), Opt("count", "number", "Pages to scan", 1, (1, 200)),
           Opt("mode", "choice", "Colour", "Color", (("Color", "Colour"), ("Gray", "Grey"))),
           Opt("dpi", "choice", "Quality", "300", (("150", "Draft (150)"), ("300", "Good (300)"), ("600", "Fine (600)"))),
-          Opt("ocr", "switch", "Make the text searchable", True)), files=False, button="Scan"),
+          Opt("ocr", "switch", "Make the text searchable", True),
+          Opt("language", "ocr", "Language of the text", "eng", when=("ocr", True))), files=False, button="Scan"),
     Tool("create", "Create PDF", "Start with an empty page", ORGANIZE, "page-plus", editor="blank", files=False, also="new blank"),
 
     Tool("compress", "Compress PDF", "Make files smaller for e-mail and uploads", OPTIMIZE, "compress", pages.compress,
@@ -145,7 +146,7 @@ TOOLS = (
           *(Opt(k, "number", f"{k.capitalize()} (mm)", 10, (0, 500), when=("mode", "margins")) for k in ("left", "top", "right", "bottom")), PAGES),
          button="Crop", also="trim"),
     Tool("metadata", "Edit details", "Change title, author and keywords", EDIT, "tag", pages.metadata,
-         tuple(Opt(k, "text", k.capitalize()) for k in ("title", "author", "subject", "keywords")), button="Save details", also="metadata"),
+         tuple(Opt(k, "text", k.capitalize(), hint="Leave empty to keep; a space clears it") for k in ("title", "author", "subject", "keywords")), button="Save details", also="metadata"),
 
     Tool("protect", "Protect PDF", "Lock with a password and strong encryption", SECURE, "lock", pages.protect,
          (Opt("password", "password", "Password to open"), Opt("again", "password", "Password again"),

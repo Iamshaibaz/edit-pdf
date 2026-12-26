@@ -4,7 +4,11 @@ import unittest
 
 import pymupdf
 
+from core import draw
 from core import textedit as te
+from core.edit import whiteout
+from core.fonts import FAMILIES
+from core.upright import upright
 
 
 def make(draw, rotation=0):
@@ -59,14 +63,16 @@ class EditText(unittest.TestCase):
         self.assertEqual([k["uri"] for k in page.get_links()], ["https://a.b"])
 
     def test_longer_text_shrinks_and_stays_off_neighbour(self):
-        def draw(p):
-            p.insert_text((72, 100), "Name")
-            p.insert_text((130, 100), "Value")
-        page, res = edit(make(draw), "Name", "Name of customer")
-        self.assertLess(res.scale, 1)
-        self.assertLess(find(page, "customer").bbox.x1, 130)
-        with self.assertRaises(te.EditError):
-            edit(make(draw), "Name", "Name " * 20)
+        for turn in (0, 90, 180, 270):   # as on pages that are stored lying on their side
+            with self.subTest(text=turn):
+                def draw(p):
+                    p.insert_text((300, 400), "Name", rotate=turn)
+                    p.insert_text(pymupdf.Point(58, 0) * pymupdf.Matrix(-turn) + (300, 400), "Value", rotate=turn)
+                page, res = edit(make(draw), "Name", "Name of customer")
+                self.assertTrue(0.5 < res.scale < 1)
+                self.assertLess(find(page, "customer").end, 58)
+                with self.assertRaises(te.EditError):
+                    edit(make(draw), "Name", "Name " * 20)
 
     def test_mixed_styles_keep_their_own(self):
         def draw(p):
@@ -110,6 +116,25 @@ class EditText(unittest.TestCase):
                     self.assertAlmostEqual(ln.dir[1], d[1], places=3)
                     self.assertLess(abs(ln.origin - pymupdf.Point(200, 300)), 0.5)
 
+    def test_words_stay_in_place_on_pages_with_other_boxes(self):
+        for box, unit in (("[50 142 500 592]", 1), ("[-20 -20 615 900]", 1), ("[50 142 500 592]", 2)):
+            for rot in (0, 90):
+                with self.subTest(crop=box, unit=unit, turned=rot):
+                    doc = pymupdf.open("pdf", make(lambda p: p.insert_text((200, 400), "Total 2023 due"), rot))
+                    doc.xref_set_key(doc[0].xref, "MediaBox", "[4.09739 -10.29 599.2506 831.6834]")
+                    doc.xref_set_key(doc[0].xref, "CropBox", box)
+                    doc.xref_set_key(doc[0].xref, "UserUnit", str(unit))
+                    data = pymupdf.open("pdf", doc.tobytes()).tobytes()
+                    old = find(pymupdf.open("pdf", data)[0], "2023")
+                    page, _ = edit(data, "2023", "April")
+                    new = find(page, "April")
+                    self.assertLess(abs(new.origin - old.origin), 0.5)
+                    self.assertAlmostEqual(new.chars[0].style.size, old.chars[0].style.size, places=1)
+                    draw.text_at(upright(page), (150, 300), "Added")
+                    self.assertLess(abs(find(page, "Added").origin - (150, 300)), 0.5)
+                    whiteout(page, (80, 100, 200, 120))
+                    self.assertEqual([round(v) for v in page.get_drawings()[-1]["rect"]], [80, 100, 200, 120])
+
     def test_cut_down_font(self):
         path = subprocess.run(["fc-match", "-f", "%{file}", "Carlito"], capture_output=True, text=True).stdout
         if "Carlito" not in path:
@@ -127,6 +152,12 @@ class EditText(unittest.TestCase):
         self.assertTrue(res.substitutes)
         again, _ = edit(page.parent.tobytes(), "Wizard", "Jumper")
         self.assertEqual(again.get_text().strip(), "Senior QA Jumper role")
+
+    def test_similar_font_has_the_same_kind_of_letters(self):
+        for kind, names in (("Serif", "TimesNewRomanPSMT Georgia-Bold ABCDEF+Times-Roman BookAntiqua CenturySchL-Roma NotoSerif-Regular CMR10 STSong-Light"),
+                            ("Sans", "Helvetica-Bold HelveticaNeueLTStd-Roman ABCDEF+Avenir-Book CenturyGothic MicrosoftSansSerif Verdana CMSS10")):
+            for name in names.split():
+                self.assertEqual(te.generic_of(te.Style(name, 12, 0, 255, te.SERIF)), FAMILIES[kind], name)
 
     def test_joined_letters_do_not_overlap(self):
         def draw(p):

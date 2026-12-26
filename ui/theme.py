@@ -5,6 +5,8 @@ from PySide6.QtCore import QByteArray, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
+from core.system import MAC
+
 LIGHT = dict(bg="#f5f5f7", panel="#fbfbfd", card="#ffffff", raised="#ffffff", hover="#ececf0", press="#e0e0e6",
              text="#1d1d1f", dim="#6e6e73", faint="#a1a1a6", line="#e3e3e8", accent="#0071e3", accent2="#0a84ff",
              pick="#ffffff", soft="#e5f0fd", desk="#e9e9ee", danger="#d92d20", good="#1f9d55", shadow="#30000000")
@@ -86,13 +88,18 @@ def apply(app, dark=None):
         pal.setColor(role, QColor(C[key]))
     pal.setColor(QPalette.HighlightedText, QColor("white"))
     app.setPalette(pal)
-    families = set(QFontDatabase.families())
-    name = next((f for f in ("Inter", "SF Pro Text", "Noto Sans", "Cantarell") if f in families), None)
-    if name:
-        font = QFont(name)
-        font.setPointSizeF(10.5)
-        font.setHintingPreference(QFont.PreferNoHinting)
+    if MAC:
+        font = QFontDatabase.systemFont(QFontDatabase.GeneralFont)
+        font.setPointSizeF(13.5)   # points on a Mac are pixels
         app.setFont(font)
+    else:
+        families = set(QFontDatabase.families())
+        name = next((f for f in ("Inter", "SF Pro Text", "Noto Sans", "Cantarell") if f in families), None)
+        if name:
+            font = QFont(name)
+            font.setPointSizeF(10.5)
+            font.setHintingPreference(QFont.PreferNoHinting)
+            app.setFont(font)
     app.setStyleSheet(sheet())
 
 
@@ -116,6 +123,8 @@ QLabel { background: transparent; }
 #findbar { background: %(raised)s; border: 1px solid %(line)s; border-radius: 14px; }
 #divider { background: %(line)s; }
 #toast { background: %(raised)s; border: 1px solid %(line)s; border-radius: 14px; }
+#me { background: %(accent)s; color: white; border-radius: 14px; padding: 9px 13px; }
+#ai { background: %(card)s; border: 1px solid %(line)s; border-radius: 14px; padding: 9px 13px; }
 
 QPushButton { background: %(raised)s; border: 1px solid %(line)s; border-radius: 10px; padding: 8px 16px; font-weight: 500; }
 QPushButton:hover { background: %(hover)s; } QPushButton:pressed { background: %(press)s; }
@@ -129,6 +138,10 @@ QPushButton#big:hover { background: %(accent2)s; } QPushButton#big:disabled { ba
 QPushButton#link { background: transparent; border: none; color: %(accent2)s; padding: 4px 6px; } QPushButton#link:hover { text-decoration: underline; }
 QPushButton#nav { background: transparent; border: none; border-radius: 9px; text-align: left; padding: 8px 10px; font-weight: 500; }
 QPushButton#nav:hover { background: %(hover)s; } QPushButton#nav:checked { background: %(soft)s; color: %(accent2)s; font-weight: 600; }
+
+#segmented { background: %(hover)s; border-radius: 10px; }
+#segmented QPushButton { background: transparent; border: none; padding: 6px 12px; border-radius: 8px; }
+#segmented QPushButton:checked { background: %(pick)s; font-weight: 600; }
 
 QToolButton { background: transparent; border: none; border-radius: 9px; padding: 6px; }
 QToolButton:hover { background: %(hover)s; } QToolButton:pressed { background: %(press)s; }

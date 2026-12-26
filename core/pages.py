@@ -1,15 +1,19 @@
 """Tools that keep a PDF a PDF: organise, optimise, mark, protect."""
 import datetime
 import glob
+import itertools
 import os
+import re
 import subprocess
 from difflib import SequenceMatcher
 from pathlib import Path
 
 import pymupdf
 
-from . import draw
+from . import draw, edit, layers, spoken
 from .job import ToolError, color, is_pdf, page_list
+from .system import ROOT, program
+from .upright import set_crop, upright
 
 SIZES = {"A3": (842, 1191), "A4": (595, 842), "A5": (420, 595),
          "Letter": (612, 792), "Legal": (612, 1008)}
@@ -20,34 +24,42 @@ def merge(job):
     from .to_pdf import convert
     if len(job.files) < 2:
         raise ToolError("Add at least two files to merge.")
-    out, toc = pymupdf.open(), []
+    out, toc, layered = pymupdf.open(), [], False
     for n, path in enumerate(job.files):
         job.progress(n / len(job.files), path.name)
         if is_pdf(path):
             doc = job.open(path)
-            if doc.needs_pass:
+            if doc.locked:
                 job.note("One of the files had a password. The merged PDF has none; "
                          "use Protect PDF to add one.")
         else:
             doc = pymupdf.open(convert(job, path))
         start = len(out)
-        inner = doc.get_toc()
-        out.insert_pdf(doc)
-        if job.get("bookmarks", True):
+        layered |= layers.mark(doc)
+        edit.add_pages(out, doc)
+        named = job.get("bookmarks", True)
+        if named:
             toc.append([1, path.stem, start + 1])
-            toc += [[lv + 1, title, page + start] for lv, title, page, *_ in inner if page > 0]
-        else:
-            toc += [[lv, title, page + start] for lv, title, page, *_ in inner if page > 0]
-    try:
-        out.set_toc(toc)
-    except ValueError:   # bookmarks with skipped levels
-        out.set_toc([[1, t, p] for lv, t, p in toc if lv == 1])
+        toc += [[lv + named, title, page + start] for lv, title, page in _bookmarks(doc)]
+    if layered:
+        layers.keep(out)
+    out.set_toc(toc)
     job.save(out, job.out(job.files[0].with_name("Merged.pdf")))
 
 
+def _bookmarks(doc):
+    """The bookmarks as [level, title, page]. A heading that only groups others leads to the first of them."""
+    toc = [item[:3] for item in doc.get_toc()]
+    for n, item in enumerate(toc):
+        if item[2] < 1:
+            below = itertools.takewhile(lambda t: t[0] > item[0], toc[n + 1:])
+            item[2] = next((t[2] for t in below if t[2] > 0), -1)
+    return [item for item in toc if item[2] > 0]
+
+
 def _pick(job, path, pages, target):
-    doc = job.open(path)   # select() keeps bookmarks, links and the password
-    doc.select(pages)
+    doc = job.open(path)
+    edit.take_pages(doc, pages)
     return job.save(doc, target)
 
 
@@ -62,9 +74,9 @@ def split(job):
             text = job["ranges"].strip()
             if not text:
                 raise ToolError("Write the pages for each file, for example 1-3, 4-10.")
-            groups = [(part.strip(), page_list(part, total)) for part in text.split(",") if part.strip()]
+            groups = [(part.strip(), page_list(part, total, repeat=True)) for part in text.split(",") if part.strip()]
         else:
-            starts = sorted({max(0, t[2] - 1): t[1] for t in reversed(doc.get_toc()) if t[0] == 1}.items())
+            starts = sorted({max(0, t[2] - 1): t[1] for t in reversed(_bookmarks(doc)) if t[0] == 1}.items())
             if not starts:
                 raise ToolError(f"{path.name} has no bookmarks to split at.")
             if starts[0][0] > 0:
@@ -88,17 +100,17 @@ def remove_pages(job):
         if not job["pages"].strip():
             raise ToolError("Write which pages to remove, for example 2, 5-7.")
         gone = set(page_list(job["pages"], len(doc)))
-        left = [n for n in range(len(doc)) if n not in gone]
-        if not left:
+        if len(gone) == len(doc):
             raise ToolError("That would remove every page.")
-        _pick(job, path, left, job.out(path, " - pages removed"))
+        edit.delete_pages(doc, gone)
+        job.save(doc, job.out(path, " - pages removed"))
 
 
 def extract_pages(job):
     for path, doc in job.each_pdf():
         if not job["pages"].strip():
             raise ToolError("Write which pages to take out, for example 2, 5-7.")
-        _pick(job, path, page_list(job["pages"], len(doc)), job.out(path, " - extracted"))
+        _pick(job, path, page_list(job["pages"], len(doc), repeat=True), job.out(path, " - extracted"))
 
 
 def rotate(job):
@@ -110,18 +122,37 @@ def rotate(job):
 
 def resize(job):
     for path, doc in job.each_pdf():
-        if doc.needs_pass:
+        if doc.locked:
             job.note("The resized PDF has no password; use Protect PDF to add one.")
-        doc.bake()
-        out = pymupdf.open()
+        _bake(doc)
+        out, spots, layered = pymupdf.open(), [], layers.mark(doc)
         for page in doc:
             w, h = SIZES[job["size"]]
             if job["direction"] == "landscape" or job["direction"] == "auto" and page.rect.width > page.rect.height:
                 w, h = h, w
             new = out.new_page(width=w, height=h)
             m = float(job["margin"])
-            draw.upright(page)
-            new.show_pdf_page(new.rect + (m, m, -m, -m), doc, page.number)
+            upright(page)
+            spot, r = new.rect + (m, m, -m, -m), page.rect
+            new.show_pdf_page(spot, doc, page.number)
+            zoom = min(spot.width / r.width, spot.height / r.height)   # it fits the page in the middle like this
+            spots.append(pymupdf.Matrix(zoom, 0, 0, zoom, (w - r.width * zoom) / 2, (h - r.height * zoom) / 2))
+        for page, new, spot in zip(doc, out, spots):   # links are not part of what is shown
+            for link in page.get_links():
+                if link["kind"] in (pymupdf.LINK_GOTO, pymupdf.LINK_NAMED) and link.get("page", -1) >= 0:
+                    new.insert_link({"kind": pymupdf.LINK_GOTO, "from": link["from"] * spot, "page": link["page"],
+                                     "to": pymupdf.Point(link.get("to") or (0, 0)) * spots[link["page"]]})
+            for x, kind, _ in page.annot_xrefs():
+                if kind != pymupdf.PDF_ANNOT_LINK or doc.xref_get_key(x, "A/S")[1] not in ("/URI", "/Launch", "/GoToR"):
+                    continue
+                how, action = doc.xref_get_key(x, "A")   # copied as it is, because insert_link() stumbles over some addresses
+                action = doc.xref_object(int(action.split()[0]), compressed=True) if how == "xref" else action
+                box = [float(v) for v in re.findall(r"[-+.\d]+", doc.xref_get_key(x, "Rect")[1])]
+                if len(box) == 4 and not layers.REF.search(action):
+                    new.insert_link({"kind": pymupdf.LINK_URI, "from": pymupdf.Rect(box) * page.transformation_matrix * spot, "uri": "-"})
+                    out.xref_set_key(new.annot_xrefs()[-1][0], "A", action)
+        if layered:
+            layers.keep(out)
         out.set_toc(doc.get_toc())
         out.set_metadata(doc.metadata)
         job.save(out, job.out(path, f" - {job['size']}"))
@@ -135,7 +166,9 @@ def compress(job):
     for path, doc in job.each_pdf():
         above, target, quality = LEVELS[job["level"]]
         try:
-            doc.rewrite_images(dpi_threshold=above, dpi_target=target, quality=quality)
+            doc.rewrite_images(dpi_threshold=above, dpi_target=target, quality=quality, bitonal=False)
+            # Small print in black and white has no greys to stay readable with, so it needs about 300 dots per inch.
+            doc.rewrite_images(dpi_threshold=400, dpi_target=290, quality=quality, lossy=False, lossless=False, color=False, gray=False)
         except Exception:
             job.note("Some pictures could not be made smaller.")
         try:
@@ -157,9 +190,9 @@ def nice_size(n):
     return f"{n / 1e6:.1f} MB" if n >= 1e6 else f"{max(1, round(n / 1e3))} KB"
 
 
-def ghostscript(job, source, target, *args):
+def ghostscript(source, target, *args):
     done = subprocess.run(
-        ["gs", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-dQUIET", "-sDEVICE=pdfwrite",
+        [program("gs") or "gs", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-dQUIET", "-sDEVICE=pdfwrite",
          f"-sOutputFile={target}", *args, str(source)], capture_output=True, text=True)
     if done.returncode or not Path(target).exists():
         raise ToolError("Ghostscript could not process this file.")
@@ -168,58 +201,74 @@ def ghostscript(job, source, target, *args):
 def repair(job):
     for n, path in enumerate(job.files):
         job.progress(n / len(job.files), path.name)
-        doc = None
         try:
-            doc = pymupdf.open(str(path), filetype="pdf")
+            try:
+                doc = pymupdf.open(str(path), filetype="pdf")
+            except pymupdf.FileDataError:   # cut off inside an object, which can hide all others
+                data = path.read_bytes()
+                doc = pymupdf.open(stream=data[:data.rfind(b"endobj") + 6], filetype="pdf")
             if doc.needs_pass:
                 doc = job.open(path)
-            broken = [p for p in range(len(doc)) if not _draws(doc, p)]
-            pages = len(doc)
-        except (RuntimeError, ValueError, pymupdf.FileDataError):
-            pages, broken = 0, []
-        if not pages:
+            left, sound = [_left(doc, p) for p in range(len(doc))], not doc.is_repaired
+        except (RuntimeError, ValueError, pymupdf.FileDataError, pymupdf.mupdf.FzErrorBase):
+            left, sound = [], False
+        if not any(left):
             fixed = job.temp / "fixed.pdf"
             try:
-                ghostscript(job, path, fixed)
+                ghostscript(path, fixed)
             except (ToolError, OSError):
                 raise ToolError(f"{path.name} is too damaged; no pages could be recovered.") from None
-            doc, broken = pymupdf.open(fixed), []
-            if all(p.get_pixmap(dpi=20).is_unicolor for p in doc):
-                raise ToolError(f"{path.name} is too damaged; no pages could be recovered.")
-        job.save(doc, job.out(path, " - repaired"), garbage=4, clean=True)
-        job.note(f"{path.name}: {len(doc)} pages recovered" +
-                 (f", but these could not be read: {', '.join(str(b + 1) for b in broken)}" if broken else ""))
+            doc = pymupdf.open(fixed)
+            left, sound = [1] * len(doc), False
+        if not all(left):   # lost pages would break the new file
+            edit.reorder(doc, [p for p, much in enumerate(left) if much])
+        # Sound files may well be blank; a repaired one that shows nothing has lost its key or its pictures.
+        if not sound and all(p.get_pixmap(dpi=20).is_unicolor for p in doc):
+            raise ToolError(f"{path.name} is too damaged; no pages could be recovered.")
+        # Not clean=True: it gives new objects the numbers of lost ones, so damaged pages would show parts of others.
+        job.save(doc, job.out(path, " - repaired"), garbage=4)
+        lost, part = (", ".join(str(p + 1) for p, much in enumerate(left) if much == how) for how in (0, 0.5))
+        job.note(f"{path.name}: {len(doc)} pages recovered" + (f", but these could not be read: {lost}" if lost else "") +
+                 (f". Something is missing on these: {part}" if part else ""))
 
 
-def _draws(doc, n):
+def _left(doc, n):
+    """How much of a page is still in the file: 0, 0.5 for a part of it, or 1."""
+    def there(x):   # a protected file without its key has streams that give nothing
+        return doc.xref_is_stream(x) and bool(doc.xref_stream(x) or len(doc.xref_stream_raw(x)) < 20)
     try:
+        page = doc.page_xref(n)
+        if not doc.xref_get_keys(page):
+            return 0
+        kind, value = doc.xref_get_key(page, "Contents")
+        if kind == "xref" and not doc.xref_is_stream(int(value.split()[0])):
+            value = doc.xref_object(int(value.split()[0]))   # a list of its own
+        parts = [x != "null" and int(x.split()[0]) < doc.xref_length() and there(int(x.split()[0]))
+                 for x in re.findall(r"\d+ \d+ R|null", value if kind != "null" else "")]
         doc[n].get_pixmap(dpi=20)
-        return True
     except Exception:
-        return False
+        return 0
+    return 1 if all(parts) else 0.5 if any(parts) else 0
 
 
-def ocr_folder():
-    """Where the OCR language files are; systems keep them in different places."""
-    for spot in (os.environ.get("TESSDATA_PREFIX"), "/usr/share/tesseract/tessdata", "/usr/share/tessdata",
-                 *sorted(glob.glob("/usr/share/tesseract*/*/tessdata"))):
-        if spot and glob.glob(f"{spot}/*.traineddata"):
-            return spot
-    return None
+def ocr_files():
+    """{language: folder its file is in}: the app's own first, then what the system has."""
+    spots = [os.environ.get("TESSDATA_PREFIX"), str(ROOT / "tessdata"), "/usr/share/tesseract/tessdata", "/usr/share/tessdata",
+             *sorted(glob.glob("/usr/share/tesseract*/*/tessdata")), "/opt/homebrew/share/tessdata", "/usr/local/share/tessdata"]
+    return {p.stem: spot for spot in reversed(spots) if spot for p in Path(spot).glob("*.traineddata") if p.stem != "osd"}
 
 
 def ocr_languages():
-    folder = ocr_folder()
-    return sorted(p.stem for p in Path(folder).glob("*.traineddata") if p.stem != "osd") if folder else []
+    return sorted(ocr_files())
 
 
 def ocr_page(page, language, force=False):
     """Lay invisible, selectable words over a scanned page. Returns how many."""
     if page.get_text().strip() and not force:
         return 0
-    draw.upright(page)
+    upright(page)
     read = page.get_textpage_ocr(flags=0, language=language, dpi=300, full=True,
-                                 tessdata=ocr_folder())
+                                 tessdata=ocr_files().get(language))
     font = pymupdf.Font("helv")
     writer, count = pymupdf.TextWriter(page.rect), 0
     for x0, y0, x1, y1, word, *_ in page.get_text("words", textpage=read):
@@ -227,7 +276,7 @@ def ocr_page(page, language, force=False):
         if length <= 0 or x1 <= x0:
             continue
         size = (x1 - x0) / length   # as wide as the printed word, so selecting it looks right
-        writer.append((x0, y1 - (y1 - y0) * 0.2), word + " ", font=font, fontsize=min(size, (y1 - y0) * 2))
+        writer.append(draw.for_writer(page, (x0, y1 - (y1 - y0) * 0.2)), word + " ", font=font, fontsize=min(size, (y1 - y0) * 2) / draw.unit(page))
         count += 1
     if count:
         writer.write_text(page, render_mode=3)
@@ -236,8 +285,8 @@ def ocr_page(page, language, force=False):
 
 def ocr(job):
     if not ocr_languages():
-        raise ToolError("Text recognition needs language files. Install the package "
-                        "tesseract-langpack-eng first.")
+        raise ToolError("Text recognition needs language files, and none were found. "
+                        "Running the install command again brings them.")
     for path, doc in job.each_pdf():
         words = 0
         for n, page in enumerate(doc):
@@ -252,21 +301,68 @@ def ocr(job):
 
 def grayscale(job):
     for path, doc in job.each_pdf():
-        doc.recolor(1)
+        # recolor() makes pages gray, and how notes look, but no form boxes. So one note carries their looks for a while:
+        # drawing the boxes anew could change what is ticked, and the way an amount or a date is written.
+        first, carrier, looks = doc.page_xref(0), doc.get_new_xref(), set()
+        had = doc.xref_get_key(first, "Annots")[1]
+        doc.update_object(carrier, "<</Type/Annot/Subtype/Stamp/F 2/Rect[0 0 1 1]>>")
+        doc.xref_set_key(first, "Annots", f"[{' '.join(f'{x} 0 R' for x in [*edit.refs(doc, first, 'Annots'), carrier])}]")
         for page in doc:
-            for annot in page.annots():
-                c = annot.colors
-                gray = {k: [sum(a * b for a, b in zip(v, (0.299, 0.587, 0.114)))] * 3
-                        for k, v in c.items() if v and len(v) == 3}
-                if gray:
-                    annot.set_colors(**gray)
-                    annot.update()
+            signed = {w.xref for w in page.widgets() if w.field_type == pymupdf.PDF_WIDGET_TYPE_SIGNATURE}
+            for x, kind, _ in page.annot_xrefs():
+                if x in signed:
+                    continue
+                for key in ("C", "IC", "MK/BG", "MK/BC"):
+                    at, inner = spoken.find(doc, x, *key.split("/")[:-1])
+                    inner += key.split("/")[-1]
+                    values = doc.xref_get_key(at, inner)[1].strip("[]").split()
+                    if len(values) in (3, 4):
+                        doc.xref_set_key(at, inner, "[%g]" % _gray(values))
+                for owner in (x, *edit.refs(doc, x, "Parent")):   # a form box may leave its style to its field
+                    style = doc.xref_get_key(owner, "DA")[1]
+                    gray = re.sub(r"((?:[\d.]+\s+){3,4})(?:rg|k)\b", lambda m: "%g g" % _gray(m[1].split()), style)
+                    if gray != style:
+                        doc.xref_set_key(owner, "DA", pymupdf.get_pdf_str(gray))
+                parts, seen = edit.refs(doc, x, "AP") if kind == pymupdf.PDF_ANNOT_WIDGET else [], set()
+                for n in parts:   # one look for each state, such as on and off
+                    if doc.xref_is_stream(n):
+                        looks.add(n)
+                    elif n not in seen:
+                        seen.add(n)
+                        parts += map(int, layers.REF.findall(doc.xref_object(n, compressed=True)))
+        doc.xref_set_key(carrier, "AP", f"<<{''.join(f'/N{n} {n} 0 R' for n in looks)}>>")
+        doc.recolor(1)
+        doc.xref_set_key(first, "Annots", had)
+        for page in doc:
+            for note in page.annots():
+                if note.xref != carrier and doc.xref_get_key(note.xref, "AP/N")[0] == "null":
+                    note.update()
         job.save(doc, job.out(path, " - grayscale"))
+
+
+def _gray(values):
+    if len(values) == 4:   # inks: cyan, magenta, yellow and black
+        *inks, black = map(float, values)
+        values = [(1 - v) * (1 - black) for v in inks]
+    return sum(float(v) * share for v, share in zip(values, (0.299, 0.587, 0.114)))
+
+
+def _bake(doc):
+    """Make notes and form answers part of the page. Those that neither screen nor paper shows are not brought to light."""
+    state = layers.shown(doc)
+    for page in doc:
+        for x, *_ in page.annot_xrefs():
+            flags, layer = doc.xref_get_key(x, "F")[1], edit.refs(doc, x, "OC")
+            if layer and layer[0] not in state:   # a group of layers
+                layer = edit.refs(doc, layer[0], "OCGs")
+            if flags.isdigit() and int(flags) & 36 == 32 or layer and not any(state.get(n, True) for n in layer):
+                doc.xref_set_key(x, "F", "2")   # hidden, which bake() leaves out
+    doc.bake()
 
 
 def flatten(job):
     for path, doc in job.each_pdf():
-        doc.bake()
+        _bake(doc)
         job.save(doc, job.out(path, " - flattened"))
 
 
@@ -285,7 +381,7 @@ def page_numbers(job):
         first, size = int(job["start"]), float(job["size"])
         for k, n in enumerate(pages):
             page = doc[n]
-            draw.upright(page)
+            upright(page)
             text = job["format"].replace("{n}", str(first + k)).replace("{total}", str(first + len(pages) - 1))
             w = draw.measure(text, size, job["font"])
             x, y = _place(page.rect, w, size, job["position"], 28)
@@ -300,7 +396,7 @@ def header_footer(job):
         size = float(job["size"])
         for n in page_list(job["pages"], len(doc)):
             page = doc[n]
-            draw.upright(page)
+            upright(page)
             for key, where in SPOTS.items():
                 text = job[key].strip()
                 for mark, value in (("{n}", n + 1), ("{total}", len(doc)), ("{file}", path.stem),
@@ -331,7 +427,7 @@ def watermark(job):
     for path, doc in job.each_pdf():
         for n in page_list(job["pages"], len(doc)):
             page = doc[n]
-            draw.upright(page)
+            upright(page)
             r = page.rect
             if stamp:
                 data, w, h = stamp
@@ -384,7 +480,7 @@ def crop(job):
         for n in page_list(job["pages"], len(doc)):
             page = doc[n]
             if job["mode"] == "auto":
-                draw.upright(page)
+                upright(page)
                 boxes = [pymupdf.Rect(b[:4]) for b in page.get_text("blocks")]
                 boxes += [pymupdf.Rect(i["bbox"]) for i in page.get_image_info()]
                 boxes += [d["rect"] for d in page.get_drawings()]
@@ -396,7 +492,7 @@ def crop(job):
                     area |= b
                 area = (area + (-12, -12, 12, 12)) & page.rect
             else:
-                draw.upright(page)
+                upright(page)
                 mm = 72 / 25.4
                 area = page.rect + (float(job["left"]) * mm, float(job["top"]) * mm,
                                     -float(job["right"]) * mm, -float(job["bottom"]) * mm)
@@ -409,14 +505,15 @@ def crop_page(page, area):
     if area.is_empty or area.width < 10 or area.height < 10:
         raise ToolError("Those margins leave nothing of the page.")
     box = page.cropbox
-    page.set_cropbox(pymupdf.Rect(area) + (box.x0, box.y0, box.x0, box.y0))
+    set_crop(page, pymupdf.Rect(area) + (box.x0, box.y0, box.x0, box.y0))
 
 
 def metadata(job):
     for path, doc in job.each_pdf():
         meta = {k: v for k, v in doc.metadata.items() if k not in ("format", "encryption")}
         for key in ("title", "author", "subject", "keywords"):
-            meta[key] = job[key].strip()
+            if job[key]:
+                meta[key] = job[key].strip()
         doc.set_metadata(meta)
         doc.del_xml_metadata()   # a second copy that would still hold the old values
         job.save(doc, job.out(path, " - details"))
@@ -458,28 +555,75 @@ def redact(job):
     if not words:
         raise ToolError("Write the words to remove, one per line.")
     fill = (0, 0, 0) if job["fill"] == "black" else (1, 1, 1)
+    # Like the search on a page: capital letters and line breaks make no difference.
+    any_word = re.compile("|".join(r"\s+".join(map(re.escape, w.split())) for w in sorted(words, key=len, reverse=True)), re.I)
     for path, doc in job.each_pdf():
         hits = pictures = 0
         for page in doc:
+            _, crop = doc.xref_get_key(page.xref, "CropBox")   # what was cropped away is still in the file
+            doc.xref_set_key(page.xref, "CropBox", f"[{' '.join(f'{v:.5f}' for v in page.mediabox)}]")
             found = [q for w in words for q in page.search_for(w, quads=True)]
-            for q in found:
-                page.add_redact_annot(q, fill=fill)
+            edit.drop_fields(page, lambda f: any((q.ul + q.lr) / 2 in f.rect for q in found))
+            ticks = (pymupdf.PDF_WIDGET_TYPE_CHECKBOX, pymupdf.PDF_WIDGET_TYPE_RADIOBUTTON)   # "Yes" and "Off" are no answers in words
+            hits += len(found) + edit.drop_fields(page, lambda f: f.field_type not in ticks and any_word.search(str(f.field_value or "")))
+            for link in page.get_links():
+                if any_word.search(link.get("uri") or ""):
+                    page.delete_link(link)
+                    hits += 1
+            for note in edit.notes(page):
+                said = {"Contents": note.info["content"], "T": note.info["title"], "Subj": note.info["subject"]}
+                kind, rich = doc.xref_get_key(note.xref, "RC")   # the same words with their looks
+                rich = rich if kind == "string" else ""
+                if any_word.search(note.get_text()):   # such as a stamp
+                    page.delete_annot(note)
+                elif any_word.search("\n".join([*said.values(), rich])):
+                    for key, text in said.items():
+                        if any_word.search(text):
+                            doc.xref_set_key(note.xref, key, pymupdf.get_pdf_str(any_word.sub("", text)))
+                    doc.xref_set_key(note.xref, "RC", "null")
+                    hits += 1
+            before = spoken.words_on(page)
             if found:
-                page.apply_redactions()
-            hits += len(found)
+                edit.remove_letters(page, found, _middle)
+                for q in found:
+                    page.add_redact_annot(q, fill=fill)
+                page.apply_redactions(text=pymupdf.PDF_REDACT_TEXT_NONE)
+            spoken.forget(page, {*words, *(before - spoken.words_on(page))})
             pictures += not page.get_text().strip() and bool(page.get_images())
+            doc.xref_set_key(page.xref, "CropBox", crop)
+        spoken.forget_tags(doc, words)
+        for n, (_, title, *_) in enumerate(doc.get_toc()):
+            if any_word.search(title):
+                doc.set_toc_item(n, title=any_word.sub("", title).strip() or "\u2026")
+                hits += 1
+        details = {k: v or "" for k, v in doc.metadata.items() if k not in ("format", "encryption")}
+        hits += sum(bool(any_word.search(v)) for v in details.values())
+        for x in edit.refs(doc, -1, "Info"):
+            for key in {*doc.xref_get_keys(x)} - {k[0].upper() + k[1:] for k in details}:   # programs add details of their own
+                if any_word.search(doc.xref_get_key(x, key)[1]):
+                    # Such names can hold spaces, which xref_set_key() refuses.
+                    pymupdf.mupdf.pdf_dict_dels(pymupdf.mupdf.pdf_new_indirect(pymupdf._as_pdf_document(doc), x, 0), key)
+                    hits += 1
         if pictures:
             job.note(f"{path.name}: {pictures} pages are pictures, where words can't be found. "
                      "Run OCR PDF first, or cover them with the Redact tool in the editor.")
+        if doc.embfile_count():
+            job.note(f"{path.name}: the files attached to it were not searched.")
+        if not all(layers.shown(doc).values()):
+            job.note(f"{path.name}: hidden layers were not searched.")
         if not hits:
             job.note(f"{path.name}: none of those words were found, so no new file was made.")
             continue
-        for word in words:   # they may also be in the title, notes and so on
-            doc.set_metadata({k: (v or "").replace(word, "") for k, v in doc.metadata.items()
-                              if k not in ("format", "encryption")})
+        doc.set_metadata({k: any_word.sub("", v) for k, v in details.items()})
         doc.del_xml_metadata()
         job.save(doc, job.out(path, " - redacted"), garbage=4)
         job.note(f"{path.name}: removed in {hits} places. Check the result before sharing it.")
+
+
+def _middle(q):
+    """The middle fifth of a found word, along its line."""
+    a, b = q.ll - q.ul, q.lr - q.ur
+    return pymupdf.Quad(q.ul + a * 0.4, q.ur + b * 0.4, q.ul + a * 0.6, q.ur + b * 0.6)
 
 
 def clean(job):
@@ -487,16 +631,63 @@ def clean(job):
         doc.scrub(hidden_text=False, remove_links=False, reset_fields=False, reset_responses=False,
                   redactions=False, clean_pages=False)
         doc.set_metadata({})
+        _clean_rest(doc)
         job.save(doc, job.out(path, " - no metadata"), garbage=4)
+
+
+def _clean_rest(doc):
+    """What scrub() leaves: where a photo was taken, attached invoices, who wrote a note, private data of programs."""
+    if doc.xref_get_key(doc.pdf_catalog(), "OpenAction/S")[1] == "/JavaScript":
+        doc.xref_set_key(doc.pdf_catalog(), "OpenAction", "null")
+    for x in range(1, doc.xref_length()):
+        if doc.xref_get_key(x, "Subtype")[1] == "/Image" and doc.xref_get_key(x, "Filter")[1].strip("[ ]") == "/DCTDecode":
+            old = doc.xref_stream_raw(x)
+            new = plain_jpeg(old)
+            if new != old:
+                how = doc.xref_get_key(x, "DecodeParms")[1]
+                doc.update_stream(x, new, compress=False)
+                doc.xref_set_key(x, "Filter", "/DCTDecode")
+                doc.xref_set_key(x, "DecodeParms", how.strip("[]"))
+        for key in ("PieceInfo", "AF", "LastModified", "AAPL:AKExtras"):   # the last one is a Mac's own copy of a note
+            if doc.xref_get_key(x, key)[0] != "null":
+                doc.xref_set_key(x, key, "null")
+    for page in doc:
+        for note in edit.notes(page):
+            if note.type[0] == pymupdf.PDF_ANNOT_FILE_ATTACHMENT:   # its file is empty now
+                page.delete_annot(note)
+            else:
+                doc.xref_set_key(note.xref, "T", "null")
+
+
+def plain_jpeg(data):
+    """A JPEG without Exif, Photoshop and comment parts and without what phones add after its end. The picture itself
+    is not touched; colour profiles (APP2) and Adobe's colour mark (APP14) are needed for it and stay."""
+    out, at, drawn = bytearray(data[:2]), 2, False
+    while at + 4 <= len(data) + 2 and data[at:at + 1] == b"\xff":
+        kind = data[at + 1]
+        if kind == 0xD9:
+            break
+        if kind == 0xFF:   # padding
+            at += 1
+            continue
+        end = at + 2 + int.from_bytes(data[at + 2:at + 4], "big")
+        if kind == 0xDA:   # picture data follows, up to the next mark
+            mark = re.compile(rb"\xff[^\x00\xff\xd0-\xd7]").search(data, end)
+            end, drawn = mark.start() if mark else len(data), True
+        part, at = data[at:end], end
+        if kind not in (0xE1, 0xED, 0xFE) and not (kind == 0xE2 and part[4:15] != b"ICC_PROFILE"):
+            out += part
+    return bytes(out) + b"\xff\xd9" if drawn else data
 
 
 def compare(job):
     if len(job.files) != 2:
         raise ToolError("Choose exactly two PDFs: the old one first, then the new one.")
     old, new = (job.open(f) for f in job.files)
+    layered = [layers.mark(doc) for doc in (old, new)]
     out, changes = pymupdf.open(), 0
     a, b = ([(w[4], n, pymupdf.Rect(w[:4])) for n, page in enumerate(d)
-             for w in draw.upright(page).get_text("words", sort=True)] for d in (old, new))
+             for w in upright(page).get_text("words", sort=True)] for d in (old, new))
     marks = {0: {}, 1: {}}
     job.progress(0.2, "Comparing the text")
     for op, i1, i2, j1, j2 in SequenceMatcher(None, [w[0] for w in a], [w[0] for w in b],
@@ -528,6 +719,8 @@ def compare(job):
                 sheet.draw_rect(box + (x, 30, x, 30), color=None, fill=tint, fill_opacity=0.35)
     if pictures:
         job.note(f"{pictures} pages are pictures without text and could not be compared. Run OCR PDF on them first.")
+    if any(layered):
+        layers.keep(out)
     job.save(out, job.out(job.files[1], " - compared"))
     job.note(f"{changes} differences found: removed words are red on the left, added words green on the right."
              if changes else "The text of both files is the same.")

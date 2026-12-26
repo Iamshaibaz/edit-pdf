@@ -5,6 +5,8 @@ from PySide6.QtCore import QBuffer, QByteArray, QPointF, QRect, QRectF, QStandar
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetricsF, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QDialog, QFileDialog, QHBoxLayout, QLineEdit, QStackedWidget, QToolButton, QVBoxLayout, QWidget
 
+from core.system import MAC
+
 from .theme import C
 from .widgets import Segmented, Swatches, button, clear, label
 
@@ -105,7 +107,7 @@ class Pad(QWidget):
         p.drawLine(40, 150, self.width() - 40, 150)
         if not self.strokes:
             p.setPen(QColor("#a1a1a6"))
-            p.drawText(self.rect(), Qt.AlignCenter, "Sign here with the mouse or touchpad")
+            p.drawText(self.rect(), Qt.AlignCenter, f"Sign here with the mouse or {'trackpad' if MAC else 'touchpad'}")
         self.draw(p)
 
 
@@ -114,7 +116,8 @@ class Typed(QWidget):
         super().__init__()
         self.setFixedSize(560, 200)
         have = set(QFontDatabase.families())
-        wish = ("Dancing Script", "Great Vibes", "Alex Brush", "Pacifico", "Caveat", "Z003", "URW Chancery L", "Comic Neue", "Charis SIL", "DejaVu Serif")
+        wish = ("Dancing Script", "Great Vibes", "Alex Brush", "Pacifico", "Caveat", "Z003", "URW Chancery L", "Comic Neue", "Charis SIL", "DejaVu Serif",
+                "Snell Roundhand", "Savoye LET", "Bradley Hand", "Noteworthy")   # the last four are on every Mac
         self.fonts = [f for f in wish if f in have][:4] or [self.font().family()]
         self.family, self.color = self.fonts[0], INKS[1]
         col = QVBoxLayout(self)

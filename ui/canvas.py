@@ -4,7 +4,7 @@ The scene is measured in PDF points; zooming only scales the view. Pages are dra
 sharp shortly after, so scrolling and zooming never wait for a page.
 """
 import pymupdf
-from PySide6.QtCore import QEasingCurve, QPointF, QRectF, QSizeF, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRectF, QSizeF, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import (
     QBrush, QColor, QCursor, QFont, QFontDatabase, QFontMetricsF, QGuiApplication, QImage, QPainter, QPainterPath, QPen, QPixmap,
     QTransform,
@@ -14,7 +14,8 @@ from PySide6.QtWidgets import (
 )
 
 from core import edit, textedit
-from core.draw import FAMILIES
+from core.fonts import FAMILIES
+from core.system import MAC
 
 from .theme import C
 
@@ -183,6 +184,7 @@ class Canvas(QGraphicsView):
         self.setResizeAnchor(QGraphicsView.NoAnchor)
         self.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
         self.setMouseTracking(True)
+        self.setAcceptDrops(False)   # files dropped here are for the window
         self.setAccessibleName("Pages")
         self.setViewportUpdateMode(QGraphicsView.SmartViewportUpdate)
         self.doc, self.items_, self.current, self.zoom = None, [], 0, 1.0
@@ -226,6 +228,8 @@ class Canvas(QGraphicsView):
         self.version += 1
         self.lines.clear()
         self.clear_selection()
+        self.hits, self.hit = [], -1   # the words found may be elsewhere now
+        self.found.setPath(QPainterPath())
         while len(self.items_) > len(doc):
             self.scene().removeItem(self.items_.pop())
         while len(self.items_) < len(doc):
@@ -235,6 +239,7 @@ class Canvas(QGraphicsView):
         for n, item in enumerate(self.items_):
             if not same or touched is None or n in touched:
                 item.key = None   # keeps showing the old picture until the new one is ready
+        self.current = min(self.current, len(doc) - 1)   # fitting a whole page looks at this one
         self._layout()
 
     def forget(self):
@@ -261,8 +266,11 @@ class Canvas(QGraphicsView):
             self.fit_page(self.fit)
         self.draw_timer.start()
 
-    def visible(self):
+    def visible(self, top=None):
+        """The pages in sight, or those that will be when the view has glided to `top`."""
         area = self.mapToScene(self.viewport().rect()).boundingRect()
+        if top is not None:
+            area.moveTop(top / self.transform().m22())
         return [n for n, i in enumerate(self.items_)
                 if i.y() < area.bottom() and i.y() + i.size.height() > area.top()]
 
@@ -329,13 +337,20 @@ class Canvas(QGraphicsView):
                 self.current = n
                 self.page_changed.emit(n)
 
+    def arrive(self):
+        """End a glide at its goal, before the same number means another place."""
+        self.glide.stop()
+        if self.goal is not None:
+            goal, self.goal = self.goal, None
+            self.verticalScrollBar().setValue(round(goal))
+
     # ---- zoom ----
     def set_zoom(self, zoom, at=None, fit=None):
         zoom = max(0.1, min(5.0, zoom))
         self.fit = fit
+        self.arrive()
         at = at if at is not None else QPointF(self.viewport().rect().center())
         spot = self.mapToScene(at.toPoint())
-        self.glide.stop()
         self.zoom = zoom
         self.setTransform(QTransform.fromScale(zoom * BASE, zoom * BASE))
         moved = self.mapFromScene(spot) - at.toPoint()
@@ -360,6 +375,7 @@ class Canvas(QGraphicsView):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         if self.fit and self.items_:
+            self.arrive()
             n, inside = self.current, 0
             if self.items_[n].size.height():
                 inside = self.mapToScene(0, 0).y() - self.items_[n].y()
@@ -367,10 +383,23 @@ class Canvas(QGraphicsView):
             self.verticalScrollBar().setValue(round((self.items_[n].y() + inside) * self.transform().m22()))
         self.draw_timer.start()
 
+    def viewportEvent(self, e):
+        if e.type() == QEvent.NativeGesture:   # two fingers on a touchpad: pinch to zoom, tap twice to fit
+            if e.gestureType() == Qt.ZoomNativeGesture:
+                self.set_zoom(self.zoom * (1 + e.value()), e.position())
+                return True
+            if e.gestureType() == Qt.SmartZoomNativeGesture:
+                self.set_zoom(self.zoom * 2, e.position()) if self.fit == "width" else self.fit_page("width")
+                return True
+        return super().viewportEvent(e)
+
     def wheelEvent(self, e):
         if e.modifiers() & Qt.ControlModifier:
             step = e.angleDelta().y() or e.pixelDelta().y()
             self.set_zoom(self.zoom * 1.0015 ** step, e.position())
+        elif MAC and not e.pixelDelta().isNull():   # as far as the fingers move, like everywhere on a Mac
+            for bar, step in ((self.horizontalScrollBar(), e.pixelDelta().x()), (self.verticalScrollBar(), e.pixelDelta().y())):
+                bar.setValue(bar.value() - step)
         elif e.modifiers() & Qt.ShiftModifier or not e.pixelDelta().isNull() or not e.angleDelta().y():
             super().wheelEvent(e)   # a touchpad is smooth already
         else:
@@ -417,11 +446,14 @@ class Canvas(QGraphicsView):
         self.viewport().setCursor(shape)
 
     def finish(self, keep=True):
-        """Settle whatever is still open: typing, or a picture not yet placed."""
+        """Settle whatever is still open: typing, or a picture not yet placed.
+
+        False means that a changed line was refused and is open again, to be put right."""
         if self.box:
             self._box_done(keep)
         if self.placer:
             self._place_done(keep)
+        return not self.box
 
     def clear_selection(self):
         self.words, self.annot, self.start, self.path = [], None, None, []
@@ -440,9 +472,9 @@ class Canvas(QGraphicsView):
         self.overlay.setPen(p if pen else Qt.NoPen)
 
     def mousePressEvent(self, e):
-        self.setFocus()
-        if self.settled and self.tool in ("text", "note"):
+        if self.settled and (self.box or self.tool in ("text", "note")):
             return
+        self.setFocus()
         if self.placer:
             if self.placer.contains(self.placer.mapFromScene(self.mapToScene(e.position().toPoint()))) \
                     or self.placer.corner_at(self.mapToScene(e.position().toPoint())) is not None:
@@ -455,6 +487,7 @@ class Canvas(QGraphicsView):
         if e.button() == Qt.MiddleButton or e.button() == Qt.LeftButton and (self.tool == "hand" or self.space):
             self.start = ("pan", e.position(), self.horizontalScrollBar().value(), self.verticalScrollBar().value())
             self.glide.stop()
+            self.goal = None
             self.viewport().setCursor(Qt.ClosedHandCursor)
             return
         if e.button() != Qt.LeftButton or not self.doc:
@@ -660,7 +693,7 @@ class Canvas(QGraphicsView):
             self.start = ("move", n, p) if self.annot[2] else None
             return
         if link := self._link(page, p):
-            if link.get("page", -1) >= 0 and link["kind"] == pymupdf.LINK_GOTO:
+            if link.get("page", -1) >= 0 and link["kind"] in (pymupdf.LINK_GOTO, pymupdf.LINK_NAMED):
                 self.go_to(link["page"])
             elif link.get("uri"):
                 self.open_link(link["uri"])
@@ -713,14 +746,15 @@ class Canvas(QGraphicsView):
         if widget.field_flags & 1:
             self.said.emit("This form field can't be changed", "lock")
         elif kind in (pymupdf.PDF_WIDGET_TYPE_CHECKBOX, pymupdf.PDF_WIDGET_TYPE_RADIOBUTTON):
-            on = widget.field_value in (False, "Off", "", None) or kind == pymupdf.PDF_WIDGET_TYPE_RADIOBUTTON
-            self.change.emit(lambda doc: edit.fill(doc[n], xref, on), [n], "")
+            on = kind == pymupdf.PDF_WIDGET_TYPE_RADIOBUTTON or not edit.ticked(self.doc, xref)
+            self.change.emit(lambda doc: edit.fill(doc[n], xref, on), None, "")   # other pages may show the same field
         elif kind in (pymupdf.PDF_WIDGET_TYPE_COMBOBOX, pymupdf.PDF_WIDGET_TYPE_LISTBOX):
             from PySide6.QtWidgets import QMenu
             menu = QMenu(self)
             for choice in widget.choice_values or []:
                 value, text = choice if isinstance(choice, (tuple, list)) else (choice, choice)
-                menu.addAction(str(text), lambda v=value: self.change.emit(lambda doc: edit.fill(doc[n], xref, v), [n], ""))
+                menu.addAction(str(text).replace("&", "&&"), lambda v=value, t=str(text): self.change.emit(
+                    lambda doc: edit.fill(doc[n], xref, v, t), None, ""))
             menu.exec(QCursor.pos())
         elif kind == pymupdf.PDF_WIDGET_TYPE_TEXT:
             rect = (widget.rect * self.doc[n].rotation_matrix).normalize()
@@ -736,7 +770,7 @@ class Canvas(QGraphicsView):
 
             def keep(text):
                 if text != old:
-                    self.change.emit(lambda doc: edit.fill(doc[n], xref, text), [n], "")
+                    self.change.emit(lambda doc: edit.fill(doc[n], xref, text), None, "")
             self._open_box(box, n, rect, size, "#1d1d1f", keep, grow=False)
 
     # ---- typing on the page ----
@@ -757,7 +791,7 @@ class Canvas(QGraphicsView):
         size, rgb, family, bold, italic, grow, back = self.box_look
         scale = self.transform().m11()
         r = self.mapFromScene(self.on_scene(self.box_page, self.box_rect)).boundingRect()
-        font = QFont(family) if family else QFont("Liberation Sans")
+        font = QFont(family or FAMILIES["Sans"])
         font.setPixelSize(max(6, round(size * scale)))
         font.setBold(bold)
         font.setItalic(italic)
@@ -780,6 +814,7 @@ class Canvas(QGraphicsView):
         if not box:
             return
         text = box.toPlainText() if isinstance(box, QTextEdit) else box.text()
+        box.blockSignals(True)   # it may lose the focus only later, when another one is open
         box.hide()
         box.deleteLater()
         # The click that ends typing arrives right after this; it should do nothing more.
@@ -796,21 +831,25 @@ class Canvas(QGraphicsView):
             if not self.page_lines(n):
                 self.said.emit("This page is a picture of text. Run OCR PDF or use Add text.", "ocr")
             return
-        style = max({c.style for c in line.chars}, key=lambda s: sum(c.style == s for c in line.chars))
-        name = style.font.split("+")[-1]
-        family = next((f for f in (textedit.family_of(name), textedit.generic_of(style)) if f in _families()), "")
-        old = line.text
-
-        def keep(text):
-            if text != old:
-                self.replace.emit(n, line, text)
-        box = LineBox(self.viewport())
-        box.setText(old)
-        self._open_box(box, n, (line.bbox * page.rotation_matrix).normalize(), style.size, f"#{style.color:06x}", keep, family,
-                       bool(style.flags & 16) or "bold" in name.lower(), bool(style.flags & 2), back=self._paper(n, line))
+        box = self.open_line(n, line, line.text)
         r = self.mapFromScene(self.on_scene(n, self.box_rect)).boundingRect()
         box.setCursorPosition(box.cursorPositionAt(box.mapFrom(self.viewport(), self.mapFromScene(
             self.items_[n].pos() + QPointF(p.x, p.y))))) if r.height() < r.width() * 3 else None
+
+    def open_line(self, n, line, text):
+        """Type over a line, starting with `text`: its own words, or the changed ones that were refused."""
+        style = max({c.style for c in line.chars}, key=lambda s: sum(c.style == s for c in line.chars))
+        name = style.font.split("+")[-1]
+        family = next((f for f in (textedit.family_of(name), textedit.generic_of(style)) if f in _families()), "")
+
+        def keep(new):
+            if new != line.text:
+                self.replace.emit(n, line, new)
+        box = LineBox(self.viewport())
+        box.setText(text)
+        self._open_box(box, n, (line.bbox * self.doc[n].rotation_matrix).normalize(), style.size, f"#{style.color:06x}", keep, family,
+                       bool(style.flags & 16) or "bold" in name.lower(), bool(style.flags & 2), back=self._paper(n, line))
+        return box
 
     def _paper(self, n, line):
         """The colour behind a line, so white text on a dark band stays readable while typing."""
@@ -838,7 +877,7 @@ class Canvas(QGraphicsView):
 
     def restyle(self):
         """The text options changed while typing."""
-        if self.box and self.tool == "text":
+        if isinstance(self.box, TextBox) and self.tool == "text":   # not a refused line, which stays open
             text, (n, rect) = self.box.toPlainText(), (self.box_page, self.box_rect)
             self.box_keep = lambda _: None
             self._box_done()
@@ -874,6 +913,7 @@ class Canvas(QGraphicsView):
         x = min(max(p.x - w / 2, 0), room.width() - w)
         y = min(max(p.y - h / 2, 0), room.height() - h)
         self.placer = Placer(pm, QRectF(x, y, w, h).translated(self.items_[n].pos()))
+        self.placer.picture = self.stamp   # another one may be chosen before this one is settled
         self.placer.done.connect(self._place_done)
         self.scene().addItem(self.placer)
         self.said.emit("Drag to move, pull a corner to resize, then press Enter", self.tool)
@@ -884,7 +924,7 @@ class Canvas(QGraphicsView):
         if keep:
             middle = placer.rect.center()
             n = min(range(len(self.items_)), key=lambda k: abs(self.items_[k].y() + self.items_[k].size.height() / 2 - middle.y()))
-            r, data = placer.rect.translated(-self.items_[n].pos()), self.stamp
+            r, data = placer.rect.translated(-self.items_[n].pos()), placer.picture
             self.change.emit(lambda doc: edit.add_image(doc[n], (r.left(), r.top(), r.right(), r.bottom()), data), [n], "")
             self.placed.emit()
 

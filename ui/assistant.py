@@ -7,7 +7,6 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QInputDialog, QLineEdit, QScr
 from core import ai
 from core.job import ToolError
 
-from .theme import C
 from .widgets import IconButton, button, clear, label
 
 
@@ -57,6 +56,8 @@ class Assistant(QFrame):
         foot.addWidget(label("Runs on this computer. Check answers.", "small"), 1)
         foot.addWidget(button("Server", self.set_server, "link"))
         col.addLayout(foot)
+        self.bottom = QTimer(self, singleShot=True, interval=30,
+                             timeout=lambda: self.scroll.verticalScrollBar().setValue(self.scroll.verticalScrollBar().maximum()))
         self.bridge = Bridge()
         self.bridge.text.connect(self._text)
         self.bridge.step.connect(self._step)
@@ -78,19 +79,16 @@ class Assistant(QFrame):
         self._bubble("Ask a question, or get a summary. This uses the model you have loaded in LM Studio; nothing is sent online.", "hint")
 
     def _bubble(self, text, who):
-        w = label(text, "dim" if who == "hint" else "", wrap=True)
+        w = label(text, "dim" if who == "hint" else who, wrap=True)
         w.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        if who == "me":
-            w.setStyleSheet(f"background:{C['accent']};color:white;border-radius:14px;padding:9px 13px;")
-        elif who == "ai":
+        if who == "ai":
             w.setTextFormat(Qt.MarkdownText)
-            w.setStyleSheet(f"background:{C['card']};border:1px solid {C['line']};border-radius:14px;padding:9px 13px;")
         self.talk.addWidget(w)
         self._down()
         return w
 
     def _down(self):
-        QTimer.singleShot(30, lambda: self.scroll.verticalScrollBar().setValue(self.scroll.verticalScrollBar().maximum()))
+        self.bottom.start()   # once the new text has been laid out
 
     def summarize(self):
         self._start("Summarize this PDF", lambda pages, server, text, step, stop: ai.summary(pages, server, text, step, stop))

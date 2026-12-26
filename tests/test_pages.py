@@ -1,14 +1,21 @@
 import json
+import os
+import re
 import subprocess
 import sys
 import unittest
+from io import BytesIO
 from pathlib import Path
+from unittest import mock
 
 import pymupdf
+from PIL import Image
 
+from core import edit
 from core.document import NeedPassword
 from core.job import ToolError, page_list
-from core.pages import ocr_languages
+from core.pages import ocr_languages, ocr_page
+from core.upright import upright
 
 from .helpers import ToolCase, picture
 
@@ -20,6 +27,8 @@ class PageLists(unittest.TestCase):
         for text, want in (("", [0, 1, 2, 3, 4]), ("2", [1]), ("1-3, 5", [0, 1, 2, 4]), ("4-", [3, 4]), ("-2", [0, 1]),
                            ("3-1", [2, 1, 0]), ("odd", [0, 2, 4]), ("even", [1, 3]), ("last", [4]), ("1 \u2013 2;4", [0, 1, 3])):
             self.assertEqual(page_list(text, 5), want, text)
+        self.assertEqual(page_list("1-3, 2", 5), [0, 1, 2])
+        self.assertEqual(page_list("1-3, 2", 5, repeat=True), [0, 1, 2, 1])
 
     def test_refuses(self):
         for text in ("6", "0", "2-9", "abc"):
@@ -36,6 +45,17 @@ class Organize(ToolCase):
         self.assertEqual([t[1] for t in doc.get_toc() if t[0] == 1], ["a", "photo", "b"])
         self.assertIn("Chapter 1", doc[3].get_text())
 
+    def test_merge_keeps_replies(self):
+        doc = pymupdf.open()
+        page = doc.new_page()
+        for text in ("Why?", "Because"):
+            page.add_text_annot((72, 72), text)
+        first, reply = [a.xref for a in page.annots()]
+        doc.xref_set_key(reply, "IRT", f"{first} 0 R")
+        doc.save(self.dir / "notes.pdf")
+        page = self.pdf("merge", self.report("a.pdf", 1), self.dir / "notes.pdf")[1]
+        self.assertEqual([(a.info["content"], a.irt_xref > 0) for a in page.annots()], [("Why?", False), ("Because", True)])
+
     def test_split(self):
         path = self.report(pages=5)
         for options, want in (({"mode": "every", "size": 2}, [2, 2, 1]), ({"mode": "ranges", "ranges": "1-2, 5"}, [2, 1]),
@@ -48,6 +68,8 @@ class Organize(ToolCase):
         path = self.report(pages=4)
         self.assertEqual([p.get_text().split()[1] for p in self.pdf("remove", path, pages="2-3")], ["1", "4"])
         self.assertEqual([p.get_text().split()[1] for p in self.pdf("extract", path, pages="3,1")], ["3", "1"])
+        self.assertEqual(len(self.pdf("extract", path, pages="1-3, 2")), 4)
+        self.assertLess(len(os.fsencode(self.job.out(self.dir / ("\u0939" * 90), " - extracted").name)), 256)
         with self.assertRaises(ToolError):
             self.run_tool("remove", path, pages="1-4")
 
@@ -67,6 +89,63 @@ class Organize(ToolCase):
             self.assertTrue(doc.needs_pass, tool)
             self.assertEqual(doc.authenticate("boss"), 4, tool)
 
+    def test_locked_pdf_can_be_merged_and_resized(self):
+        path, open_one = self.report(**AES), self.report("open.pdf")
+        for tool, files, more in (("merge", (open_one, path), {}), ("resize", (path,), {"size": "A5"}), ("pdfa", (path,), {})):
+            doc = self.pdf(tool, *files, passwords={str(path): "pw"}, **more)
+            self.assertFalse(doc.needs_pass, tool)
+            self.assertIn("password", " ".join(self.job.notes), tool)
+            for page in doc:
+                self.assertIn("banana", page.get_text(), tool)
+                self.assertEqual(len(page.get_images()), 1, tool)
+
+    def test_copied_pages_keep_layers_links_and_headings(self):
+        doc = pymupdf.open()
+        page = doc.new_page()
+        shown, hidden = doc.add_ocg("Prices"), doc.add_ocg("Remarks", on=False)
+        page.insert_text((72, 100), "Visible", fontsize=30, oc=shown)
+        page.insert_text((72, 200), "Internal", fontsize=30, oc=hidden)
+        page.add_highlight_annot((72, 250, 200, 280)).set_oc(hidden)
+        doc.new_page().insert_text((72, 100), "Chapter")
+        page = doc[0]
+        page.insert_link({"kind": pymupdf.LINK_GOTO, "from": page.search_for("Visible")[0], "page": 1, "to": pymupdf.Point(72, 90)})
+        page.insert_link({"kind": pymupdf.LINK_URI, "from": page.search_for("Visible")[0], "uri": "https://example.com/"})
+        for action in ("GoToR/F(prices.pdf)/D[4/Fit]", "URI/URI(https://example.com/a\\(b)"):
+            page.insert_link({"kind": pymupdf.LINK_URI, "from": page.search_for("Visible")[0], "uri": "-"})
+            doc.xref_set_key(page.annot_xrefs()[-1][0], "A", f"<</S/{action}>>")
+        doc.set_toc([[1, "Part", -1], [2, "Website", -1], [2, "Chapter", 2]])
+        path = self.dir / "layers.pdf"
+        doc.save(path)
+        inked = lambda page, box: min(page.get_pixmap(clip=box).samples) < 200
+        for tool, files, n, box in (("merge", (self.report(pages=1), path), 1, (60, 60, 300, 90)), ("resize", (path,), 0, (60, 60, 300, 90)),
+                                    ("compare", (path, path), 0, (70, 90, 310, 120)), ("flatten", (path,), 0, (60, 60, 300, 90))):
+            doc = self.pdf(tool, *files, **({"size": "A4"} if tool == "resize" else {}))
+            self.assertTrue(inked(doc[n], box), tool)
+            self.assertFalse(inked(doc[n], pymupdf.Rect(box) + (0, 90, 0, 190)), tool)
+            if tool == "merge":
+                self.assertEqual(doc.get_toc()[-3:], [[1, "layers", 2], [2, "Part", 3], [3, "Chapter", 3]])
+            if tool == "resize":
+                self.assertEqual([k.get("uri") or k.get("file") or k["page"] for k in doc[0].get_links()],
+                                 [1, "https://example.com/", "prices.pdf", "https://example.com/a(b"])
+                for link in doc[0].get_links():
+                    self.assertIn("Visible", doc[0].get_textbox(link["from"] + (-1, -1, 1, 1)))
+
+
+    def test_notes_written_into_the_page_itself(self):
+        """Most programs give each note, link and form box a number of its own, but not all."""
+        doc = pymupdf.open()
+        doc.new_page().insert_text((72, 100), "Alice")
+        doc.new_page()
+        doc.xref_set_key(doc.page_xref(0), "Annots", "[<</Type/Annot/Subtype/Link/Rect[72 700 90 720]/A<</S/URI/URI(https://example.com/)>>>>"
+                         "<</Type/Annot/Subtype/Square/C[1 0 0]/Rect[72 600 90 620]/Contents(Alice)>>"
+                         "<</Type/Annot/Subtype/Widget/FT/Tx/T(a)/V(Alice)/Rect[72 500 90 520]/DA(/Helv 12 Tf 0 g)>>]")
+        path = self.dir / "inline.pdf"
+        doc.save(path)
+        for tool, options in (("grayscale", {}), ("flatten", {}), ("resize", {}), ("remove", {"pages": "2"}), ("extract", {"pages": "1"}), ("redact", {"words": "Alice"})):
+            page = self.pdf(tool, path, **options)[0]
+            self.assertEqual([k["uri"] for k in page.get_links()], ["https://example.com/"], tool)
+            self.assertEqual("Alice" in page.get_text(), tool != "redact")
+
 
 class Optimize(ToolCase):
     def test_compress(self):
@@ -78,6 +157,13 @@ class Optimize(ToolCase):
         self.assertLess(small.stat().st_size, path.stat().st_size / 4)
         self.assertEqual(self.run_tool("compress", small, level="light"), [])
         self.assertIn("already", self.job.notes[0])
+
+    def test_compress_keeps_fax_scans_readable(self):
+        for dpi, least in ((200, 200), (300, 300), (600, 280)):
+            page = pymupdf.open(self.report(pages=1))[0].get_pixmap(dpi=dpi).pil_image().convert("1")
+            page.save(self.dir / "scan.pdf", resolution=dpi)
+            made = self.run_tool("compress", self.dir / "scan.pdf", level="strong") or [self.dir / "scan.pdf"]
+            self.assertGreaterEqual(pymupdf.open(made[0])[0].get_images()[0][2] / 8.27, least - 2, dpi)
 
     @unittest.skipUnless(ocr_languages(), "no OCR languages")
     def test_ocr(self):
@@ -103,11 +189,65 @@ class Optimize(ToolCase):
         with self.assertRaises(ToolError):
             self.run_tool("repair", broken)
 
+    def test_repair_names_lost_pages(self):
+        self.addCleanup(pymupdf.TOOLS.mupdf_display_errors, pymupdf.TOOLS.mupdf_display_errors())
+        pymupdf.TOOLS.mupdf_display_errors(False)
+        path, locked, cut = self.report(pages=8), self.dir / "locked.pdf", self.dir / "cut.pdf"
+        data = path.read_bytes()
+        for end in (data.rfind(b"/Type/Page/") + 14, data.rfind(b"endobj", 0, data.rfind(b"/Type/Page/"))):   # inside an object, between two
+            cut.write_bytes(data[:end])
+            doc = self.pdf("repair", cut)
+            found = [int(p.get_text().split()[1]) for p in doc]
+            self.assertEqual(found, list(range(1, len(doc) + 1)))
+            self.assertIn(f"{len(doc)} pages recovered, but these could not be read: {', '.join(map(str, range(len(doc) + 1, 9)))}", self.job.notes[0])
+        pymupdf.open(path).save(locked, deflate=True, **AES)
+        cut.write_bytes(locked.read_bytes()[:-400])
+        with self.assertRaises(ToolError):   # the key is lost, so every page would be empty
+            self.run_tool("repair", cut)
+
     def test_grayscale_and_flatten(self):
         page = self.pdf("grayscale", self.report())[0]
         pix = page.get_pixmap()
         colored = sum(max(pix.pixel(x, y)) - min(pix.pixel(x, y)) > 6 for x in range(60, 300, 3) for y in range(60, 460, 3))
         self.assertEqual(colored, 0)
+        doc = pymupdf.open()
+        page = doc.new_page(height=300)
+        note, stamp = page.add_freetext_annot((50, 50, 200, 80), "Please check"), page.add_stamp_annot((50, 100, 250, 140), 0)
+        doc.xref_set_key(note.xref, "C", "[1 1 0]")
+        doc.xref_set_key(note.xref, "DA", "(/Helv 12 Tf 1 0 0 rg)")
+        doc.update_stream(int(doc.xref_get_key(stamp.xref, "AP/N")[1].split()[0]), b"1 0 0 rg 0 0 100 20 re f 0 0 1 rg BT /Helv 9 Tf 2 5 Td (Invoice 118) Tj ET")
+        doc.xref_set_key(stamp.xref, "C", "[1 0 0]")
+        w = pymupdf.Widget()
+        w.field_name, w.field_type, w.rect, w.field_value = "a", pymupdf.PDF_WIDGET_TYPE_TEXT, pymupdf.Rect(50, 200, 200, 230), "Asha"
+        w.fill_color, w.text_color = (1, 1, 0), (0, 0, 1)
+        page.add_widget(w)
+        path = self.dir / "notes.pdf"
+        doc.save(path)
+        page = self.pdf("grayscale", path)[0]
+        pix = page.get_pixmap().pil_image()
+        self.assertTrue(all(max(c) - min(c) < 4 for _, c in pix.getcolors(10000)))
+        self.assertIn("Invoice 118", page.get_text())
+        self.assertEqual([w.field_value for w in page.widgets()], ["Asha"])
+        # Nothing is ticked, or written in another way, by making it gray.
+        doc = pymupdf.open()
+        page = doc.new_page()
+        field, one, two, amount, on, off, said = (doc.get_new_xref() for _ in range(7))
+        for look, tick in ((on, "0 1 1 0 k 0 0 20 20 re f 0 g 5 5 10 10 re f"), (off, "1 0 0 rg 0 0 20 20 re f"), (said, "BT 0 0 1 rg /Helv 4 Tf 1 4 Td ($1,250.00) Tj ET")):
+            doc.update_object(look, "<</Type/XObject/Subtype/Form/BBox[0 0 20 20]>>")
+            doc.update_stream(look, tick.encode())
+        box = "/Type/Annot/Subtype/Widget/MK<</BG[1 0 0]>>/F 4"
+        doc.update_object(field, f"<</FT/Btn/Ff 49152/T(size)/V/One/Kids[{one} 0 R {two} 0 R]>>")
+        doc.update_object(one, f"<<{box}/Parent {field} 0 R/Rect[100 700 120 720]/AS/One/AP<</N<</One {on} 0 R/Off {off} 0 R>>>>>>")
+        doc.update_object(two, f"<<{box}/Parent {field} 0 R/Rect[200 700 220 720]/AS/Off/AP<</N<</Two {on} 0 R/Off {off} 0 R>>>>>>")
+        doc.update_object(amount, f"<<{box}/FT/Tx/T(amount)/V(1250)/DA(/Helv 12 Tf 0 0 1 rg)/Rect[100 600 200 620]/AP<</N {said} 0 R>>>>")
+        doc.xref_set_key(page.xref, "Annots", f"[{one} 0 R {two} 0 R {amount} 0 R]")
+        doc.xref_set_key(doc.pdf_catalog(), "AcroForm", f"<</Fields[{field} 0 R {amount} 0 R]>>")
+        doc.save(path)
+        doc = self.pdf("grayscale", path)
+        self.assertTrue(all(max(c) - min(c) < 4 for _, c in doc[0].get_pixmap().pil_image().getcolors(10000)))
+        self.assertIn("$1,250.00", doc[0].get_text())
+        ticked = [doc.xref_get_key(w.xref, "AS")[1] for w in doc[0].widgets()]
+        self.assertEqual((ticked[:2], doc.xref_get_key(edit.refs(doc, next(doc[0].widgets()).xref, "Parent")[0], "V")[1]), (["/One", "/Off"], "/One"))
         doc = pymupdf.open()
         p = doc.new_page()
         p.add_highlight_annot((50, 50, 100, 70))
@@ -122,6 +262,22 @@ class Optimize(ToolCase):
 
 
 class Edit(ToolCase):
+    def test_words_land_right_on_pages_from_browsers(self):
+        """They leave their own scale on at the end of a page. Reading a scan has to cope with that, too."""
+        doc = pymupdf.open()
+        page = doc.new_page()
+        page.insert_text((100, 300), "Printed words")
+        page.set_cropbox((0, 50, 595, 800))
+        read = page.get_textpage()   # as if it had been read off a picture
+        doc.update_stream(page.get_contents()[0], b".24 0 0 -.24 0 842 cm")
+        with mock.patch.object(pymupdf.Page, "get_textpage_ocr", lambda self, **how: read):
+            self.assertEqual(ocr_page(page, "eng"), 2)
+        path = self.dir / "web.pdf"
+        doc.save(path)
+        page = self.pdf("numbers", path, format="Page {n}", position="bottom left")[0]
+        for spot, want in ((page.search_for("Page 1")[0], (28, 750 - 28)), (page.search_for("Printed words")[0], (100, 253))):
+            self.assertLess(max(abs(spot.x0 - want[0]), abs(spot.y1 - want[1])), 4)
+
     def test_stamps_sit_right_on_turned_pages(self):
         for angle in ("90", "180", "270"):
             path = self.run_tool("rotate", self.report(), angle=angle)[0]
@@ -132,6 +288,32 @@ class Edit(ToolCase):
             line = next(ln for b in page.get_text("dict")["blocks"] for ln in b.get("lines", [])
                         if "Page 1" in ln["spans"][0]["text"])
             self.assertAlmostEqual(line["dir"][0], 1, places=3)
+
+    def test_straightening_keeps_the_look(self):
+        for turn in (90, 180, 270):
+            doc = pymupdf.open()
+            page = doc.new_page()
+            page.insert_text((72, 90), "Heading", fontsize=24)
+            page.insert_text((72, 780), "cropped away", fontsize=24)
+            page.add_highlight_annot(pymupdf.Rect(72, 70, 170, 96))
+            page.add_freetext_annot(pymupdf.Rect(72, 150, 300, 200), "A note that is long enough", fontsize=14)
+            page.add_text_annot(pymupdf.Point(300, 100), "sticky")
+            page.insert_link({"kind": pymupdf.LINK_URI, "from": pymupdf.Rect(72, 70, 170, 96), "uri": "https://example.com/"})
+            edit.add_field(page, "text", (72, 300, 300, 324))
+            for field in page.widgets():
+                field.field_value = "typed answer"
+                field.update()
+            page.set_cropbox(pymupdf.Rect(40, 50, 500, 700))
+            page.set_rotation(turn)
+            page = pymupdf.open("pdf", doc.tobytes())[0]
+            look, link = page.get_pixmap(dpi=60), pymupdf.Rect(page.get_links()[0]["from"])
+            upright(page)
+            self.assertEqual(page.rotation, 0)
+            self.assertLooksLike(page.get_pixmap(dpi=60), look)
+            self.assertLess(max(abs(a - b) for a, b in zip(link, page.get_links()[0]["from"])), 0.1)
+            for field in page.widgets():
+                field.update()   # written again, as if someone had typed in it
+            self.assertLooksLike(page.get_pixmap(dpi=60), look)
 
     def test_header(self):
         page = self.pdf("header", self.report(), head_left="{file}", foot_right="\u0939\u093f\u0928\u094d\u0926\u0940 {n}")[1]
@@ -177,6 +359,8 @@ class Edit(ToolCase):
     def test_details(self):
         doc = self.pdf("metadata", self.report(), title="New title", author="Me")
         self.assertEqual((doc.metadata["title"], doc.metadata["author"]), ("New title", "Me"))
+        doc = self.pdf("metadata", self.job.results[0], subject="Plans", author=" ")
+        self.assertEqual([doc.metadata[k] for k in ("title", "author", "subject")], ["New title", "", "Plans"])
 
 
 class Security(ToolCase):
@@ -204,6 +388,58 @@ class Security(ToolCase):
         self.assertNotIn("Fruit", doc.metadata["title"])
         self.assertIn("body text", doc[0].get_text())
 
+    def test_redact_finds_words_beside_the_page(self):
+        doc = pymupdf.open(self.report(pages=2))
+        page = doc[0]
+        page.insert_text((72, 800), "Banana at the bottom")
+        page.add_text_annot((300, 300), "Ask about banana")
+        page.add_highlight_annot(page.search_for("Important")).set_info(content="Banana")
+        page.insert_link({"kind": pymupdf.LINK_URI, "from": pymupdf.Rect(300, 500, 400, 520), "uri": "https://example.com/banana"})
+        for n, answer in enumerate(("Mr Banana", "Cherry")):
+            field = pymupdf.Widget()
+            field.field_name, field.field_type, field.field_value = f"f{n}", pymupdf.PDF_WIDGET_TYPE_TEXT, answer
+            field.rect = pymupdf.Rect(300, 600 + 40 * n, 400, 620 + 40 * n)
+            page.add_widget(field)
+        doc.set_toc([[1, "Banana", 1], [1, "Cherry", 2]])
+        doc.set_metadata({"title": "About Banana"})
+        about = int(doc.xref_get_key(-1, "Info")[1].split()[0])
+        doc.update_object(about, doc.xref_object(about).rstrip("> \n") + "/Customer#20name(Banana Ltd)>>")
+        doc.embfile_add("list.txt", b"-")
+        doc.add_ocg("Remarks", on=False)
+        for p, turn in zip(doc, (90, 0)):
+            p.set_cropbox((0, 0, 595, 750))
+            p.set_rotation(turn)
+        doc.save(self.dir / "fruit.pdf")
+        doc = self.pdf("redact", self.dir / "fruit.pdf", words="banana")
+        self.assertEqual([p.rect.br for p in doc], [(750, 595), (595, 750)])
+        self.assertEqual([w.field_value for w in doc[0].widgets()], ["Cherry"])
+        self.assertEqual([k["uri"] for k in doc[0].get_links()], ["https://example.com/"])
+        self.assertEqual([title for _, title, _ in doc.get_toc()], ["\u2026", "Cherry"])
+        self.assertEqual([note.endswith("not searched.") for note in self.job.notes], [True, True, False])
+        everything = b"".join(doc.xref_object(x).encode() + (doc.xref_stream(x) or b"") for x in range(1, doc.xref_length()))
+        self.assertNotIn(b"banana", everything.lower())
+
+    def test_redact_leaves_tick_boxes(self):
+        doc = pymupdf.open(self.report(pages=1))
+        for n in (0, 1):
+            edit.add_field(doc[0], "check", (300, 500 + 40 * n, 316, 516 + 40 * n))
+        edit.fill(doc[0], next(doc[0].widgets()).xref, True)
+        doc.save(self.dir / "ticks.pdf")
+        doc = self.pdf("redact", self.dir / "ticks.pdf", words="banana\nyes\noff")   # as an empty and a ticked box say
+        self.assertEqual([edit.ticked(doc, w.xref) for w in doc[0].widgets()], [True, False])
+
+    def test_redact_spares_the_lines_around(self):
+        doc = pymupdf.open()
+        page = doc.new_page()
+        for n, line in enumerate(("Bill to: Northwind", "Contact: Alice Example", "To pay: 14,250.00")):
+            page.insert_text((72, 200 + 12 * n), line, fontsize=10)
+        stamp = page.add_freetext_annot((300, 100, 400, 120), "Alice")
+        doc.xref_set_key(page.add_text_annot((300, 100), "Alice?").xref, "IRT", f"{stamp.xref} 0 R")   # a reply, which goes with it
+        doc.save(self.dir / "invoice.pdf")
+        page = self.pdf("redact", self.dir / "invoice.pdf", words="alice example\nalice")[0]
+        self.assertEqual(page.get_text().split(), "Bill to: Northwind Contact: To pay: 14,250.00".split())
+        self.assertEqual(list(page.annots()), [])
+
     def test_clean(self):
         results = self.run_tool("clean", self.report())
         self.assertNotIn(b"Private", results[0].read_bytes())
@@ -211,6 +447,22 @@ class Security(ToolCase):
         self.assertFalse(doc.metadata["author"])
         self.assertIn("banana", doc[0].get_text())
         self.assertTrue(doc[0].get_links())
+        about, photo, path = Image.Exif(), self.dir / "photo.jpg", self.dir / "photo.pdf"
+        about[0x010F] = "Zebraphone"
+        Image.effect_noise((300, 200), 60).convert("RGB").save(photo, exif=about, comment=b"by Zebra")
+        doc = pymupdf.open()
+        page = doc.new_page()
+        page.insert_image((50, 50, 350, 250), filename=photo)
+        page.add_text_annot((400, 100), "please check").set_info(title="Zebra")
+        page.add_file_annot((400, 200), b"secret", "Zebra.txt")
+        for key, value in (("PieceInfo", "<</App<</Private(Zebra)>>>>"), ("AF", "[<</Type/Filespec/F(Zebra.xml)>>]"), ("OpenAction", "<</S/JavaScript/JS(Zebra)>>")):
+            doc.xref_set_key(doc.pdf_catalog(), key, value)
+        doc.save(path)
+        self.assertIn(b"Zebraphone", path.read_bytes())
+        doc = self.pdf("clean", path)
+        self.assertFalse(re.search(b"Zebra|" + b"Zebra".hex().encode(), self.job.results[0].read_bytes(), re.I))
+        self.assertEqual([a.info["content"] for a in doc[0].annots()], ["please check"])
+        self.assertEqual(Image.open(BytesIO(doc.extract_image(doc[0].get_images()[0][0])["image"])).tobytes(), Image.open(photo).tobytes())
 
     def test_compare(self):
         a, b = self.report("a.pdf"), self.dir / "b.pdf"
@@ -240,6 +492,11 @@ class Worker(ToolCase):
         self.assertEqual(self.call(tool="rotate", files=[locked], options={})["password"], locked)
         self.assertTrue(self.call(tool="rotate", files=[locked], options={}, passwords={locked: "x"})["wrong"])
         self.assertIn("error", self.call(tool="rotate", files=["/nowhere.pdf"], options={}))
+        shut = self.report("shut.pdf")
+        shut.chmod(0)
+        if not os.access(shut, os.R_OK):   # an administrator can read everything
+            got = self.call(tool="rotate", files=[path, str(shut)], options={})
+            self.assertEqual((got["error"], len(got["results"])), ("No permission to read shut.pdf.", 1))
 
 
 if __name__ == "__main__":

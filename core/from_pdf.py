@@ -10,10 +10,11 @@ from pathlib import Path
 
 import pymupdf
 
-from .draw import upright
-from .flow import BULLET, Para, Picture, Table, mark_headings, read_page, table_rows
+from .flow import BULLET, Para, Picture, Table, mark_headings, plain_text, read_blocks, read_page, table_rows
 from .job import ToolError, page_list
 from .pages import ghostscript
+from .system import MAC
+from .upright import upright
 
 
 def _need_text(job, path, doc):
@@ -49,6 +50,17 @@ def _png(data):
 
 def _picture(p):
     return p.data if p.ext in ("png", "jpeg", "jpg") else _png(p.data)
+
+
+def _word_picture(p):
+    """python-docx refuses JPEGs that start like those of many scanners and of Adobe's programs."""
+    data = _picture(p)
+    if data[:2] != b"\xff\xd8" or data[6:10] in (b"JFIF", b"Exif"):
+        return data
+    pix = pymupdf.Pixmap(data)
+    if pix.colorspace and pix.colorspace.n > 3:
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
+    return pix.tobytes("jpg", jpg_quality=95)
 
 
 # ---- office ----
@@ -133,7 +145,7 @@ def build_docx(job, path, doc):
             para.paragraph_format.space_before = gap
             if isinstance(item, Picture):
                 try:
-                    para.add_run().add_picture(io.BytesIO(_picture(item)), width=Pt(min(item.box.width, room)))
+                    para.add_run().add_picture(io.BytesIO(_word_picture(item)), width=Pt(min(item.box.width, room)))
                 except Exception:
                     job.note("A picture in an unusual format was left out.")
                 para.paragraph_format.left_indent = Pt(max(0, item.box.x0 - margins[0]))
@@ -173,6 +185,7 @@ def to_word(job):
 def to_powerpoint(job):
     import pptx
     from pptx.dml.color import RGBColor
+    from pptx.oxml.ns import qn
     from pptx.util import Pt
 
     for path, doc in job.each_pdf():
@@ -180,20 +193,20 @@ def to_powerpoint(job):
         first = doc[0].rect
         deck.slide_width, deck.slide_height = Pt(first.width), Pt(first.height)
         plain = job.open(path)
+        plain.bake()   # form answers become part of the page, so their words can be taken off it too
         for page in doc:
             job.progress(page.number / len(doc), f"Slide {page.number + 1} of {len(doc)}")
             upright(page)
             scale = min(first.width / page.rect.width, first.height / page.rect.height)
             slide = deck.slides.add_slide(deck.slide_layouts[6])
-            blocks = [b for b in page.get_text("dict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE
-                                               | pymupdf.TEXT_MEDIABOX_CLIP)["blocks"] if b["type"] == 0]
+            blocks = read_blocks(page)
             back = plain[page.number]   # everything but the text becomes the backdrop
             upright(back)
             if blocks:
                 back.add_redact_annot(back.rect, fill=False)
                 back.apply_redactions(images=0, graphics=0, text=0)
             pix = back.get_pixmap(dpi=150)
-            if not pix.is_unicolor or pix.pixel(0, 0) != (255, 255, 255):
+            if pix.samples.count(255) < len(pix.samples):   # not all white; is_unicolor takes a second for each empty page
                 slide.shapes.add_picture(io.BytesIO(pix.tobytes("png")), 0, 0,
                                          Pt(page.rect.width * scale), Pt(page.rect.height * scale))
             for b in blocks:
@@ -201,7 +214,13 @@ def to_powerpoint(job):
                     if not "".join(s["text"] for s in line["spans"]).strip():
                         continue
                     x0, y0, x1, y1 = (v * scale for v in line["bbox"])
-                    frame = slide.shapes.add_textbox(Pt(x0), Pt(y0), Pt(x1 - x0 + 6), Pt(y1 - y0)).text_frame
+                    turn = {(0, 1): 90, (0, -1): 270}.get(tuple(round(v) for v in line["dir"]), 0)
+                    if turn:   # a slide wants the box as it was before it was turned about its middle
+                        x, y = (x0 + x1) / 2 - 3, (y0 + y1) / 2 + (3 if turn == 90 else -3)
+                        half, high = (y1 - y0) / 2, (x1 - x0) / 2
+                        x0, y0, x1, y1 = x - half, y - high, x + half, y + high
+                    shape = slide.shapes.add_textbox(Pt(x0), Pt(y0), Pt(x1 - x0 + 6), Pt(y1 - y0))
+                    shape.rotation, frame = turn, shape.text_frame
                     frame.margin_left = frame.margin_right = frame.margin_top = frame.margin_bottom = 0
                     frame.word_wrap = False
                     for s in line["spans"]:
@@ -210,15 +229,25 @@ def to_powerpoint(job):
                         run.font.size = Pt(max(1, round(s["size"] * scale, 1)))
                         run.font.bold, run.font.italic = bool(s["flags"] & 16), bool(s["flags"] & 2)
                         run.font.color.rgb = RGBColor(*(s["color"] >> k & 255 for k in (16, 8, 0)))
+                        if not s["alpha"]:   # words that OCR laid over a scan can be searched, but aren't seen twice
+                            shade = run._r.find(".//" + qn("a:srgbClr"))
+                            shade.append(shade.makeelement(qn("a:alpha"), {"val": "0"}))
         out = io.BytesIO()
         deck.save(out)
         job.write(job.out(path, "", ".pptx"), out.getvalue())
 
 
-def _number(text):
-    """Numbers become numbers; codes such as 007 or phone numbers stay text."""
+COMMA = re.compile(r"\D{0,4}\d{1,3}((\.?\d{3})*,\d\d?|(\.\d{3}){2,})[^\d,]{0,4}")   # 12,50 or 1.250,00 or 1.250.000
+POINT = re.compile(r"\D{0,4}\d{1,3}((,?\d{3})*\.\d\d?|(,\d{3}){2,})[^\d.]{0,4}")   # 12.50 or 1,250.00 or 1,250,000
+
+
+def _number(text, commas, points):
+    """Numbers become numbers; codes such as 007 or phone numbers stay text.
+
+    Where most decimals have a comma, 1.250 and 1,250 can each mean two things, so only plain digits are safe."""
     t = text.strip().replace("\u2212", "-")
-    if re.fullmatch(r"-?(0|[1-9]\d{0,2}(,\d{2,3})*|[1-9]\d{0,14})(\.\d+)?", t):
+    kind = r"0|[1-9]\d{0,14}" if commas > points else r"(0|[1-9]\d{0,14}|[1-9]\d{0,2}(,\d{3})+|[1-9]\d?(,\d{2})+,\d{3})(\.\d+)?"
+    if re.fullmatch(f"-?({kind})", t) and not (commas and re.fullmatch(r"-?\d{1,3}\.\d{3}", t)):
         value = float(t.replace(",", ""))
         return int(value) if value.is_integer() and "." not in t else value
     return text
@@ -233,15 +262,19 @@ def to_excel(job):
         _need_text(job, path, doc)
         book = openpyxl.Workbook()
         book.remove(book.active)
+        pages = []
         for page in doc:
             job.progress(page.number / len(doc), f"Page {page.number + 1} of {len(doc)}")
-            tables = table_rows(page)
+            pages.append(table_rows(page))
+        cells = [text.strip() for tables in pages for rows in tables for row in rows for text in row]
+        commas, points = (sum(bool(kind.fullmatch(t)) for t in cells) for kind in (COMMA, POINT))
+        for n, tables in enumerate(pages, 1):
             for k, rows in enumerate(tables):
-                sheet = book.create_sheet(f"Page {page.number + 1}" + (f" table {k + 1}" if len(tables) > 1 else ""))
+                sheet = book.create_sheet(f"Page {n}" + (f" table {k + 1}" if len(tables) > 1 else ""))
                 for r, row in enumerate(rows, 1):
                     for c, text in enumerate(row, 1):
                         cell = sheet.cell(r, c)
-                        value = _number(_safe(text))
+                        value = _number(_safe(text), commas, points)
                         cell.value = value
                         if isinstance(value, str):
                             cell.data_type = "s"   # text starting with = must not become a formula
@@ -270,13 +303,15 @@ def to_csv(job):
 # ---- pictures ----
 def to_images(job):
     from PIL import Image
+    from PIL.TiffImagePlugin import AppendingTiffWriter
     kind, dpi = job["format"], int(job["dpi"])
     for path, doc in job.each_pdf():
         pages = page_list(job["pages"], len(doc))
         many = len(pages) > 1 and kind != "tiff"
         folder, keep = (job.out_folder(path, " images") if many else None), job.folder
         job.folder = folder or keep
-        frames = []
+        whole = io.BytesIO()
+        tiff = AppendingTiffWriter(whole)
         for k, n in enumerate(pages):
             job.progress(k / len(pages), f"Page {n + 1} of {len(doc)}")
             target = job.out(path, f" - {n + 1:0{len(str(len(doc)))}}" if many else "", f".{kind}")
@@ -289,16 +324,15 @@ def to_images(job):
                 continue
             im = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
             if kind == "tiff":
-                frames.append(im)
+                im.save(tiff, "TIFF", compression="tiff_lzw", dpi=(dpi, dpi))   # one by one: they are too big to keep
+                tiff.newFrame()
                 continue
             out = io.BytesIO()
             im.save(out, kind.upper(), **({"quality": 90} if kind == "webp" else {}))
             job.write(target, out.getvalue())
-        if frames:
-            out = io.BytesIO()
-            frames[0].save(out, "TIFF", save_all=True, append_images=frames[1:],
-                           compression="tiff_lzw", dpi=(dpi, dpi))
-            job.write(job.out(path, "", ".tiff"), out.getvalue())
+        if kind == "tiff":
+            tiff.close()
+            job.write(job.out(path, "", ".tiff"), whole.getvalue())
         job.folder = keep
 
 
@@ -339,13 +373,18 @@ def extract_images(job):
 def to_text(job):
     for path, doc in job.each_pdf():
         _need_text(job, path, doc)
-        job.write(job.out(path, "", ".txt"), "\n\f\n".join(p.get_text(sort=True).strip() for p in doc) + "\n")
+        job.write(job.out(path, "", ".txt"), "\n\f\n".join(plain_text(upright(p)).strip() for p in doc) + "\n")
+
+
+def _md(text):
+    """Text whose signs have no meaning in Markdown."""
+    return re.sub(r"([\\`*_\[\]<>])", r"\\\1", text)
 
 
 def _md_runs(runs):
     out = ""
     for r in runs:
-        text = re.sub(r"([\\`*_\[\]<>])", r"\\\1", r.text.replace("\t", "  "))
+        text = _md(r.text.replace("\t", "  "))
         core = text.strip()
         if core:
             mark = "**" * r.bold + "*" * r.italic
@@ -361,7 +400,7 @@ def markdown(job, path, doc):
     for items in _read(job, path, doc, pictures=False):
         for item in items:
             if isinstance(item, Table):
-                rows = [[c.replace("|", "\\|").replace("\n", "<br>") for c in r] for r in item.rows]
+                rows = [[_md(c).replace("|", "\\|").replace("\n", "<br>") for c in r] for r in item.rows]
                 out.append("\n".join("| " + " | ".join(r) + " |" for r in
                                      [rows[0], ["---"] * len(rows[0]), *rows[1:]]))
             elif isinstance(item, Para) and item.text.strip():
@@ -483,26 +522,68 @@ def to_epub(job):
         job.write(job.out(path, "", ".epub"), out.getvalue())
 
 
-def to_pdfa(job):
+def _archive_linux(job, doc, source, target):
+    """PDF/A by Ghostscript."""
     icc = next(iter(Path("/usr/share").glob("**/ghostscript/iccprofiles/default_rgb.icc")), None) \
         or next(iter(Path("/usr/share/ghostscript").glob("**/iccprofiles/default_rgb.icc")), None)
     if not icc:
         raise ToolError("Making PDF/A files needs Ghostscript and its colour profiles.")
+    doc.save(source, encryption=pymupdf.PDF_ENCRYPT_NONE)
+    head = job.temp / "pdfa.ps"
+    head.write_text(
+        "%!\n[/_objdef {icc} /type /stream /OBJ pdfmark\n[{icc} <</N 3>> /PUT pdfmark\n"
+        f"[{{icc}} ({icc}) (r) file /PUT pdfmark\n"
+        "[/_objdef {intent} /type /dict /OBJ pdfmark\n[{intent} <</Type /OutputIntent /S /GTS_PDFA1 "
+        "/DestOutputProfile {icc} /OutputConditionIdentifier (sRGB)>> /PUT pdfmark\n"
+        "[{Catalog} <</OutputIntents [{intent}]>> /PUT pdfmark\n")
+    ghostscript(source, target, f"--permit-file-read={icc}", "-dPDFA=2", "-dPDFACompatibilityPolicy=1",
+                "-sColorConversionStrategy=RGB", str(head))
+
+
+def _archive_mac(job, doc, source, target):
+    """PDF/A by macOS itself, which draws the pages anew; links and bookmarks are handed over apart."""
+    from .mac import write_pdfa
+    doc.bake()   # form answers, notes and marks become part of the page
+    for page in doc:
+        upright(page)
+    doc.save(source, encryption=pymupdf.PDF_ENCRYPT_NONE)
+    doc = pymupdf.open(source)
+    back = [~page.transformation_matrix for page in doc]   # to PDF units, which count from the bottom left
+
+    def box(n, rect):
+        r = (pymupdf.Rect(rect) * back[n]).normalize()
+        return r.x0, r.y0, r.width, r.height
+
+    def spot(n, point):
+        return n, tuple(pymupdf.Point(point or (0, 0)) * back[n])
+    links = []
+    for n, page in enumerate(doc):
+        for link in page.get_links():
+            to = link.get("uri") or (0 <= link.get("page", -1) < len(doc) and spot(link["page"], link.get("to")))
+            if to:
+                links.append((n, box(n, link["from"]), to))
+    levels = [[]]   # the bookmarks as a tree: the open branch at every depth
+    for level, title, n in doc.get_toc():
+        del levels[level:]
+        levels[-1].append((title, max(1, n), []))
+        levels.append(levels[-1][-1][2])
+    known = {k: doc.metadata.get(k) for k in ("title", "author", "subject", "keywords", "creator")}
+    if not write_pdfa(source, target, [box(n, page.rect) for n, page in enumerate(doc)], links, levels[0], known):
+        raise ToolError("macOS could not read this PDF. Repair PDF may be able to rescue it.")
+    made = pymupdf.open("pdf", target.read_bytes())
+    for page in made:   # the standard wants links marked as printable, which macOS leaves out
+        for link in page.get_links():
+            made.xref_set_key(link["xref"], "F", "4")
+    target.write_bytes(made.tobytes())
+
+
+def to_pdfa(job):
     for path, doc in job.each_pdf():
         source, target = job.temp / "in.pdf", job.temp / "out.pdf"
-        if doc.needs_pass:
+        if doc.locked:
             job.note("PDF/A files can't have a password, so the new file has none.")
-        doc.save(source, encryption=pymupdf.PDF_ENCRYPT_NONE)
-        head = job.temp / "pdfa.ps"
-        head.write_text(
-            "%!\n[/_objdef {icc} /type /stream /OBJ pdfmark\n[{icc} <</N 3>> /PUT pdfmark\n"
-            f"[{{icc}} ({icc}) (r) file /PUT pdfmark\n"
-            "[/_objdef {intent} /type /dict /OBJ pdfmark\n[{intent} <</Type /OutputIntent /S /GTS_PDFA1 "
-            "/DestOutputProfile {icc} /OutputConditionIdentifier (sRGB)>> /PUT pdfmark\n"
-            "[{Catalog} <</OutputIntents [{intent}]>> /PUT pdfmark\n")
         target.unlink(missing_ok=True)
-        ghostscript(job, source, target, f"--permit-file-read={icc}", "-dPDFA=2", "-dPDFACompatibilityPolicy=1",
-                    "-sColorConversionStrategy=RGB", str(head))
+        (_archive_mac if MAC else _archive_linux)(job, doc, source, target)
         made = pymupdf.open(target)
         if "pdfaid" not in (made.get_xml_metadata() or "") or len(made) != len(doc):
             raise ToolError(f"{path.name} can't be turned into PDF/A.")

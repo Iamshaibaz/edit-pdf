@@ -15,7 +15,11 @@ from statistics import median
 import pymupdf
 from fontTools.ttLib import TTFont
 
-from .fonts import COMPLEX, installed_font, with_letter_table
+from . import spoken
+from .document import open_data
+from .draw import for_writer, unit
+from .fonts import COMPLEX, FAMILIES, installed_font, with_letter_table
+from .upright import settle
 
 # Keep "ABCDEF+" prefixes: they tell apart two cut-down copies of the same font.
 pymupdf.TOOLS.set_subset_fontnames(True)
@@ -220,9 +224,17 @@ def family_of(name):
     return re.sub("[^A-Za-z0-9 ]", "", family).strip()
 
 
+# MuPDF calls every font "serif" whose file doesn't clearly say otherwise, so the name has to agree.
+SERIF_NAMES = re.compile("times|tinos|(?<!sans)serif|georgia|garamond|palatino|cambria|constantia|bookman|bookantiqua|"
+                         "century(?!gothic)|baskerville|didot|bodoni|caslon|minion|charter|cochin|hoefler|goudy|"
+                         "merriweather|playfair|crimson|libertin|nimbusrom|termes|pagella|bonum|schola|lmroman|"
+                         "^cm[brt]|^sfrm|song|mingliu|mincho|batang", re.I)
+
+
 def generic_of(style):
-    return ("Liberation Mono" if style.flags & MONO else
-            "Liberation Serif" if style.flags & SERIF else "Liberation Sans")
+    name = re.split("[,-]", style.font.split("+")[-1])[0].replace(" ", "")   # without "Book" or "Roman", which are weights
+    serif = style.flags & SERIF and SERIF_NAMES.search(name)
+    return FAMILIES["Mono" if style.flags & MONO else "Serif" if serif else "Sans"]
 
 
 def similar_font(style, letters):
@@ -264,34 +276,33 @@ def match_letters(line, new):
 
 def room_for(page, line, lines):
     """How far the line may reach before it hits other text or the page margin."""
-    if line.dir[0] < 0.999:
+    dx, dy = line.dir
+    if max(abs(dx), abs(dy)) < 0.999:   # slanted
         return float("inf")
-    right = line.origin.x + line.end
-    beside = [o.bbox.x0 for o in lines if o is not line and o.bbox.x0 >= right - 1
-              and min(o.bbox.y1, line.bbox.y1) - max(o.bbox.y0, line.bbox.y0)
-              > 0.4 * min(o.bbox.height, line.bbox.height)]
+
+    def level(box):
+        """A box as it is when the page is held so that this line runs from left to right."""
+        return (box * pymupdf.Matrix(dx, -dy, dy, dx, 0, 0)).normalize()
+
+    sheet, own, boxes = level(page.rect * page.derotation_matrix), level(line.bbox), [level(o.bbox) for o in lines]
+    left = line.origin.x * dx + line.origin.y * dy
+    right = left + line.end
+    beside = [b.x0 for o, b in zip(lines, boxes) if o is not line and b.x0 >= right - 1
+              and min(b.y1, own.y1) - max(b.y0, own.y0) > 0.4 * min(b.height, own.height)]
     if beside:
         limit = min(beside) - 0.6 * line.chars[0].style.size
     else:
-        width = page.cropbox.width
-        margin = min(o.bbox.x0 for o in lines)
-        limit = min(max([width - margin] + [o.bbox.x1 for o in lines]), width - 5)
-    return max(limit, right) - line.origin.x
+        margin = min(b.x0 for b in boxes) - sheet.x0
+        limit = min(max([sheet.x1 - margin] + [b.x1 for b in boxes]), sheet.x1 - 5)
+    return max(limit, right) - left
 
 
 def replace_line(snapshot, page_no, line, new, password=""):
     """Return a Result holding an edited copy of the PDF bytes `snapshot`."""
-
-    def load():
-        doc = pymupdf.open("pdf", snapshot)
-        if doc.needs_pass:
-            doc.authenticate(password)
-        return doc
-
     new = re.sub(r"[\r\n\t]+", " ", new).translate(PLAIN)
     if new == line.text:
         raise EditError("The text was not changed.")
-    src = load()
+    src = open_data(snapshot, password)
     page = src[page_no]
     lines = page_lines(page)
     line = next((o for o in lines if o.text == line.text
@@ -390,7 +401,7 @@ def replace_line(snapshot, page_no, line, new, password=""):
 
     drawn = "".join(c for c, *_ in placed)
     if COMPLEX.search(drawn) or COMPLEX.search(line.text[start:]):
-        raise EditError("This language's letters join together, and Edit-PDF can't "
+        raise EditError("This language's letters join together, and this app can't "
                         "write them correctly yet.")
     if "\ufffd" in drawn:
         raise EditError("This PDF doesn't say which letters these shapes are, "
@@ -408,10 +419,11 @@ def replace_line(snapshot, page_no, line, new, password=""):
         if abs(x - old[-tail].x) < 0.05:
             stop, placed = len(old) - tail, placed[:-tail]
 
-    doc = load()
+    doc = open_data(snapshot, password)
     if not remove_letters(doc[page_no], line, start, stop):
         raise EditError("This text is built in an unusual way and can't be edited safely. "
                         "Nothing was changed.")
+    settle(doc[page_no])
     write_letters(doc[page_no], line, placed, fonts, scale)
     swapped = {fonts[st][0].name for _, st, *_ in placed if fonts[st] is not own[st.font]}
     return Result(doc, scale, sorted(swapped))
@@ -449,7 +461,7 @@ def remove_letters(page, line, start, stop):
     def at(x, y):
         return pymupdf.Point(line.origin.x + x * dx - y * dy, line.origin.y + x * dy + y * dx)
 
-    drop = clear_height(line, page_lines(page), size)
+    drop, words = clear_height(line, page_lines(page), size), spoken.words_on(page)
     k = start
     while k < stop:   # one thin strip per run on the same height, clear of nearby lines
         m = k
@@ -465,6 +477,8 @@ def remove_letters(page, line, start, stop):
     page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE,
                           graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
                           text=pymupdf.PDF_REDACT_TEXT_REMOVE)
+    spoken.forget(page, words - spoken.words_on(page))
+    spoken.forget_tags(page.parent, [line.text], page)
 
     left = [(ln["kind"], tuple(round(v) for v in ln["from"])) for ln in page.get_links()]
     for ln in links:   # removing text also drops links lying on it
@@ -476,7 +490,7 @@ def remove_letters(page, line, start, stop):
 
 def write_letters(page, line, placed, fonts, scale):
     dx, dy = line.dir
-    o = line.origin
+    o, u = for_writer(page, line.origin), unit(page)
     turn = None if (dx, dy) == (1, 0) else (o, pymupdf.Matrix(dx, -dy, dy, dx, 0, 0))
     k = 0
     while k < len(placed):
@@ -485,8 +499,8 @@ def write_letters(page, line, placed, fonts, scale):
         drew = False
         while k < len(placed) and placed[k][1] == style:
             c, _, x, y = placed[k]
-            writer.append((o.x + x, o.y + y * scale), c, font=fonts[style][0],
-                          fontsize=style.size * scale)
+            writer.append((o.x + x / u, o.y + y * scale / u), c, font=fonts[style][0],
+                          fontsize=style.size * scale / u)
             drew, k = True, k + 1
         if drew:
             rgb = tuple((style.color >> s & 255) / 255 for s in (16, 8, 0))

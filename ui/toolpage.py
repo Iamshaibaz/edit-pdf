@@ -4,6 +4,7 @@ import os
 import signal
 import sys
 import tempfile
+from contextlib import suppress
 from pathlib import Path
 
 from PySide6.QtCore import QProcess, QProcessEnvironment, QSettings, QSize, Qt, QUrl, Signal
@@ -15,16 +16,31 @@ from PySide6.QtWidgets import (
 
 from core.pages import nice_size, ocr_languages
 from core.registry import COLORS
+from core.system import MAC, ROOT
 from core.to_pdf import ext
 
 from .home import DropZone
 from .theme import C, pixmap
-from .widgets import Choice, IconButton, Segmented, Swatches, Switch, button, clear, label
+from .widgets import Choice, IconButton, Segmented, Swatches, Switch, button, clear, label, sure
 
-ROOT = Path(__file__).parent.parent
 LANGS = {"eng": "English", "hin": "Hindi", "tel": "Telugu", "tam": "Tamil", "kan": "Kannada", "mal": "Malayalam", "mar": "Marathi", "ben": "Bengali",
          "urd": "Urdu", "guj": "Gujarati", "pan": "Punjabi", "ara": "Arabic", "fra": "French", "deu": "German", "spa": "Spanish", "ita": "Italian",
          "por": "Portuguese", "rus": "Russian", "jpn": "Japanese", "kor": "Korean", "chi_sim": "Chinese"}
+
+
+def files_in(folder, kinds):
+    """The files of these kinds in a folder, without the hidden ones a Mac leaves on other disks."""
+    with suppress(OSError):
+        return sorted(p for p in Path(folder).iterdir() if ext(p) in kinds and not p.name.startswith("."))
+    return []
+
+
+def show_file(path):
+    """Open the folder a file is in; the Finder can point at the file too."""
+    if MAC:
+        QProcess.startDetached("open", ["-R", str(path)])
+    else:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
 
 
 class FileRow(QWidget):
@@ -66,6 +82,7 @@ class ToolPage(QWidget):
     back = Signal()
     edit = Signal(str)
     said = Signal(str, str)
+    running = Signal(bool)
 
     def __init__(self):
         super().__init__()
@@ -174,6 +191,9 @@ class ToolPage(QWidget):
         takes = tool.takes
         self.drop.setVisible(bool(takes) and tool.id != "scan")
         kinds = "PDF files" if takes == {"pdf"} else ", ".join(sorted(takes)).upper()
+        self.drop.setToolTip(kinds)
+        if len(takes) > 20:   # the whole list would fill the box
+            kinds = ("PDFs, pictures" if "pdf" in takes else "Pictures") + ", Word, Excel and PowerPoint files, web pages, e-books and more"
         self.drop.findChildren(type(self.name))[2].setText(f"Drop them here, or choose them. {kinds}")
         self._options()
         self.add(files)
@@ -218,6 +238,7 @@ class ToolPage(QWidget):
             return w, w.value
         if kind == "switch":
             w = Switch(o.default)
+            w.toggled.connect(self._hide_unused)
             return w, w.isChecked
         if kind == "number":
             w = QSpinBox(minimum=o.choices[0], maximum=o.choices[1], value=o.default)
@@ -244,7 +265,7 @@ class ToolPage(QWidget):
                 path, _ = QFileDialog.getOpenFileName(self, "Choose a picture", "", "Pictures (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff *.heic)")
                 if path:
                     w.path = path
-                    w.setText(Path(path).name[:34])
+                    w.setText(Path(path).name[:34].replace("&", "&&"))   # one alone would underline the next letter
             w.clicked.connect(choose)
             return w, lambda: w.path
         if kind == "scanner":
@@ -280,9 +301,9 @@ class ToolPage(QWidget):
     def add(self, paths):
         wrong = 0
         for path in map(Path, paths):
-            if path.is_dir():
-                self.add(sorted(p for p in path.iterdir() if ext(p) in self.tool.takes))
-            elif ext(path) not in self.tool.takes or not path.is_file():
+            if os.path.isdir(path):
+                self.add(files_in(path, self.tool.takes))
+            elif ext(path) not in self.tool.takes or not os.path.isfile(path):
                 wrong += 1
             elif path not in self.files:
                 self.files = self.files + [path] if self.tool.many else [path]
@@ -309,6 +330,10 @@ class ToolPage(QWidget):
 
     def _show_files(self):
         self.list.clear()
+        gone = [path for path in self.files if not os.path.isfile(path)]
+        if gone:
+            self.files = [path for path in self.files if path not in gone]
+            self.said.emit(f"{gone[0].name} is not there any more", "close")
         for path in self.files:
             item = QListWidgetItem()
             item.setData(Qt.UserRole, str(path))
@@ -328,7 +353,7 @@ class ToolPage(QWidget):
 
     def _show_where(self):
         first = {"scan": "Documents", "web-pdf": "Downloads"}.get(self.tool.id, "Same folder as the file")
-        self.where.setText(self.folder.name or "/" if self.folder else first)
+        self.where.setText(self.folder.name.replace("&", "&&") or "/" if self.folder else first)
 
     # ---- running ----
     def run(self):
@@ -339,7 +364,7 @@ class ToolPage(QWidget):
             options["server"] = QSettings().value("ai_server", "http://localhost:1234")
         request = {"tool": self.tool.id, "files": [str(f) for f in self.files], "options": options,
                    "folder": str(self.folder) if self.folder else None, "passwords": self.passwords}
-        self.outcome, self.buffer = {}, b""
+        self.outcome, self.buffer, self.made = {}, b"", []
         p = self.process = QProcess(self)
         p.setWorkingDirectory(str(ROOT))
         # A group of its own, so Cancel also stops LibreOffice or whatever else it started.
@@ -349,11 +374,12 @@ class ToolPage(QWidget):
         env = QProcessEnvironment.systemEnvironment()
         env.insert("TMPDIR", self.temp.name)
         p.setProcessEnvironment(env)
-        p.readyReadStandardOutput.connect(self._read)
+        p.readyReadStandardOutput.connect(lambda: self._read(p))
         p.readyReadStandardError.connect(lambda: sys.stderr.write(bytes(p.readAllStandardError()).decode(errors="replace")))
         p.finished.connect(self._finished)
         p.errorOccurred.connect(lambda e: e == QProcess.FailedToStart and self._finished())
         p.start(sys.executable, ["-m", "core.worker"])
+        self.pid = p.processId()
         p.write(json.dumps(request).encode() + b"\n")   # on stdin, so passwords never show in the process list
         p.closeWriteChannel()
         self.busy_text.setText(f"{self.tool.name}\u2026")
@@ -361,9 +387,10 @@ class ToolPage(QWidget):
         self.meter.setRange(0, 0)
         self.left.setCurrentIndex(1)
         self.side.setEnabled(False)
+        self.running.emit(True)
 
-    def _read(self):
-        self.buffer += bytes(self.process.readAllStandardOutput())
+    def _read(self, p):
+        self.buffer += bytes(p.readAllStandardOutput())
         *lines, self.buffer = self.buffer.split(b"\n")
         for line in lines:
             message = json.loads(line)
@@ -372,31 +399,43 @@ class ToolPage(QWidget):
                     self.meter.setRange(0, 1000)
                     self.meter.setValue(round(message["done"] * 1000))
                 self.busy_step.setText(message["text"][:90])
+            elif "made" in message:
+                self.made.append(Path(message["made"]))
             else:
                 self.outcome = message
+
+    def _remove(self, made=()):
+        """After a run was cut short: remove the file it was busy with, and those it had `made`."""
+        parts = [part for folder in {path.parent for path in self.made} for part in folder.glob(f".edit-pdf-{self.pid}-*")]
+        for path in [*parts, *reversed(made)]:   # the files in a new folder come before the folder
+            with suppress(OSError):
+                path.rmdir() if path.is_dir() else path.unlink()
 
     def _finished(self, *_):
         if not self.process:
             return
-        self._read()
+        self._read(self.process)
         self.process.deleteLater()
         self.process = None
         self.temp.cleanup()
         self.side.setEnabled(True)
+        self.running.emit(False)
         out = self.outcome
         if "password" in out:
+            self._remove(self.made)   # the run starts over, or not at all
             self.left.setCurrentIndex(0)
             text, ok = QInputDialog.getText(self, "Password", ("That password is not right. " if out.get("wrong") else "")
                                             + f"Password for {Path(out['password']).name}:", QLineEdit.Password)
             if ok and text:
-                for done in out.get("results", []):   # the run starts over, so drop its half-finished output
-                    Path(done).unlink(missing_ok=True)
                 self.passwords[out["password"]] = text
                 self.run()
+            elif self.made:
+                self.said.emit("Stopped. Nothing was saved.", "close")
             return
         if not out:
+            self._remove()
             out = {"error": "The tool stopped unexpectedly. The file may be damaged; try Repair PDF first."}
-        self._show_done(out)
+        self._show_done({"results": [p for p in self.made if p.is_file()], **out})
 
     def cancel(self):
         if self.process:
@@ -406,15 +445,28 @@ class ToolPage(QWidget):
             except (ProcessLookupError, PermissionError):
                 p.kill()
             p.finished.disconnect()
+            p.readyReadStandardOutput.disconnect()
             p.waitForFinished(2000)
+            self._read(p)
+            self._remove(self.made)
             p.deleteLater()
             self.temp.cleanup()
+            self.running.emit(False)
+            self.said.emit("Stopped. Nothing was saved.", "close")
         self.side.setEnabled(True)
         self.left.setCurrentIndex(0)
 
-    def leave(self):
+    def may_stop(self):
+        """Ask before a running tool is stopped. False when it goes on, or is done by now and shows its files."""
+        if self.process and not (sure(self, f"{self.tool.name} is still running. Stop it? What it has made so far will be removed.")
+                                 and self.process):
+            return False
         self.cancel()
-        self.back.emit()
+        return True
+
+    def leave(self):
+        if self.may_stop():
+            self.back.emit()
 
     # ---- results ----
     def _show_done(self, out):
@@ -452,7 +504,7 @@ class ToolPage(QWidget):
             self.done_col.addWidget(label(f"and {len(results) - 6} more", "small"))
         row = QHBoxLayout()
         if results:
-            row.addWidget(button("Show in folder", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(results[0].parent))), "primary", "folder"))
+            row.addWidget(button("Show in Finder" if MAC else "Show in folder", lambda: show_file(results[0]), "primary", "folder"))
         row.addWidget(button("Change options" if error else "Do another", self._again))
         row.addStretch()
         self.done_col.addSpacing(6)

@@ -1,0 +1,18 @@
+# The exact versions that the Mac app and the installer for Linux use.
+# PyMuPDF stays at 1.28: later ones have no build for Intel Macs and bring much that isn't needed here.
+et-xmlfile==2.0.0
+fonttools==4.69.1
+lxml==6.2.1
+markdown==3.11.5
+openpyxl==3.1.5
+pillow==13.0.0
+pillow-heif==1.9.0
+pymupdf==1.28.2
+pyside6-addons==6.12.1
+pyside6-essentials==6.12.1
+pyside6-webengine==6.12.1.140
+python-docx==1.2.0
+python-pptx==1.0.2
+shiboken6==6.12.1
+typing-extensions==4.16.0
+xlsxwriter==3.3.7

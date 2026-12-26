@@ -3,7 +3,7 @@ from PySide6.QtCore import Property, QEasingCurve, QPoint, QPropertyAnimation, Q
 from PySide6.QtGui import QColor, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (
     QAbstractButton, QButtonGroup, QColorDialog, QComboBox, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel,
-    QLayout, QPushButton, QSizePolicy, QToolButton, QWidget,
+    QLayout, QMessageBox, QPushButton, QSizePolicy, QToolButton, QWidget,
 )
 
 from .theme import C, icon, pixmap
@@ -15,6 +15,20 @@ def label(text="", name="", wrap=False):
     w.setWordWrap(wrap)
     w.setTextFormat(Qt.PlainText)
     return w
+
+
+class Name(QLabel):
+    """A file name; dots take the place of its middle when there is little room."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("h3")
+        self.setTextFormat(Qt.PlainText)
+
+    def paintEvent(self, _):
+        p, r = QPainter(self), self.contentsRect()
+        p.setPen(QColor(C["text"]))
+        p.drawText(r, Qt.AlignVCenter, self.fontMetrics().elidedText(self.text(), Qt.ElideMiddle, r.width()))
 
 
 def button(text, slot=None, name="", icon_name=""):
@@ -126,9 +140,7 @@ class Segmented(QFrame):
 
     def __init__(self, choices, value):
         super().__init__()
-        self.setStyleSheet(f"QFrame{{background:{C['hover']};border-radius:10px}}"
-                           "QPushButton{background:transparent;border:none;padding:6px 12px;border-radius:8px}"
-                           f"QPushButton:checked{{background:{C['pick']};font-weight:600}}")
+        self.setObjectName("segmented")
         row = QHBoxLayout(self)
         row.setContentsMargins(3, 3, 3, 3)
         row.setSpacing(2)
@@ -309,6 +321,13 @@ def shortcut(widget, keys, slot, context=Qt.WidgetWithChildrenShortcut):
     s.setContext(context)   # given to the constructor, PySide drops it without a word
     s.activated.connect(lambda: slot())
     return s
+
+
+def sure(widget, text):
+    """Ask before something is lost."""
+    box = QMessageBox(QMessageBox.Question, widget.window().NAME, text, QMessageBox.Yes | QMessageBox.No, widget.window())
+    box.setDefaultButton(QMessageBox.No)
+    return box.exec() == QMessageBox.Yes
 
 
 def divider(vertical=True):

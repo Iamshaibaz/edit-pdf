@@ -1,5 +1,5 @@
 PySide6
-pymupdf
+pymupdf==1.28.2   # as in the finished app: with 2.3, Redact moves the letters behind the box, and Intel Macs have no build
 fonttools
 pillow
 pillow-heif

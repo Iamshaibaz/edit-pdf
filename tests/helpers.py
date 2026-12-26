@@ -20,6 +20,11 @@ def picture(kind="PNG", size=(300, 200), color=(200, 40, 40)):
 
 
 class ToolCase(unittest.TestCase):
+    def assertLooksLike(self, a, b, far=0.05):
+        """Two drawn pages of the same size without a visible difference."""
+        self.assertEqual((a.width, a.height), (b.width, b.height))
+        self.assertLess(sum(abs(x - y) for x, y in zip(a.samples, b.samples)) / len(a.samples), far)
+
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix="edit-pdf-test-"))
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
