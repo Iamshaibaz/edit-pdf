@@ -34,7 +34,8 @@ def main():
     except (ToolError, ValueError) as ex:
         failed(str(ex))
     except PermissionError as ex:
-        failed(f"No permission to write in {os.path.dirname(ex.filename or '') or 'that folder'}. "
+        failed(f"No permission to read {os.path.basename(ex.filename)}." if ex.filename in map(str, job.files) else
+               f"No permission to write in {os.path.dirname(ex.filename or '') or 'that folder'}. "
                "Choose another folder under Save to.")
     except OSError as ex:
         failed(f"{ex.strerror or ex}: {ex.filename or ''}".rstrip(": "))

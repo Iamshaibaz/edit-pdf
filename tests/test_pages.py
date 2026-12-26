@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import subprocess
 import sys
@@ -26,6 +27,8 @@ class PageLists(unittest.TestCase):
         for text, want in (("", [0, 1, 2, 3, 4]), ("2", [1]), ("1-3, 5", [0, 1, 2, 4]), ("4-", [3, 4]), ("-2", [0, 1]),
                            ("3-1", [2, 1, 0]), ("odd", [0, 2, 4]), ("even", [1, 3]), ("last", [4]), ("1 \u2013 2;4", [0, 1, 3])):
             self.assertEqual(page_list(text, 5), want, text)
+        self.assertEqual(page_list("1-3, 2", 5), [0, 1, 2])
+        self.assertEqual(page_list("1-3, 2", 5, repeat=True), [0, 1, 2, 1])
 
     def test_refuses(self):
         for text in ("6", "0", "2-9", "abc"):
@@ -54,6 +57,8 @@ class Organize(ToolCase):
         path = self.report(pages=4)
         self.assertEqual([p.get_text().split()[1] for p in self.pdf("remove", path, pages="2-3")], ["1", "4"])
         self.assertEqual([p.get_text().split()[1] for p in self.pdf("extract", path, pages="3,1")], ["3", "1"])
+        self.assertEqual(len(self.pdf("extract", path, pages="1-3, 2")), 4)
+        self.assertLess(len(os.fsencode(self.job.out(self.dir / ("\u0939" * 90), " - extracted").name)), 256)
         with self.assertRaises(ToolError):
             self.run_tool("remove", path, pages="1-4")
 
@@ -433,6 +438,11 @@ class Worker(ToolCase):
         self.assertEqual(self.call(tool="rotate", files=[locked], options={})["password"], locked)
         self.assertTrue(self.call(tool="rotate", files=[locked], options={}, passwords={locked: "x"})["wrong"])
         self.assertIn("error", self.call(tool="rotate", files=["/nowhere.pdf"], options={}))
+        shut = self.report("shut.pdf")
+        shut.chmod(0)
+        if not os.access(shut, os.R_OK):   # an administrator can read everything
+            got = self.call(tool="rotate", files=[path, str(shut)], options={})
+            self.assertEqual((got["error"], len(got["results"])), ("No permission to read shut.pdf.", 1))
 
 
 if __name__ == "__main__":

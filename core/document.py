@@ -23,6 +23,8 @@ class NeedPassword(Exception):
 
 def open_pdf(path, password="", data=None):
     """Open a PDF file, unlocking it when needed. `data`: what is in it, when that was read before."""
+    if not data:
+        open(path, "rb").close()   # says so when reading is not allowed; PyMuPDF would call the file damaged
     doc = pymupdf.open("pdf", data) if data else pymupdf.open(str(path))
     if not doc.is_pdf:
         raise ValueError(f"{Path(path).name} is not a PDF.")

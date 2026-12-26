@@ -1,4 +1,5 @@
 """What a tool gets to work with: its files, its options, and where to put results."""
+import os
 import re
 import shutil
 import tempfile
@@ -58,6 +59,8 @@ class Job:
         source = Path(source)
         folder = self.folder or source.parent
         stem = re.sub(r'[/\\:*?"<>|\n]', "-", source.stem + suffix)[:120]
+        while len(os.fsencode(stem)) > 230:   # Linux counts bytes, and a Hindi letter takes three
+            stem = stem[:-1]
         path, n = folder / (stem + ext), 2
         while path.exists():
             path, n = folder / f"{stem} ({n}){ext}", n + 1
@@ -81,8 +84,8 @@ class Job:
         return self.write(path, doc.tobytes(**how))
 
 
-def page_list(text, count):
-    """Page indexes for text such as "1-3, 5, 8-", "odd", "even" or "last"."""
+def page_list(text, count, repeat=False):
+    """Page indexes for text such as "1-3, 5, 8-", "odd", "even" or "last"; each page once, unless it may repeat."""
     text = (text or "").strip().lower()
     if not text or text == "all":
         return list(range(count))
@@ -103,7 +106,7 @@ def page_list(text, count):
         else:
             raise ToolError(f'"{part}" is not a page. Write pages like 1-3, 5, 8-.')
         pages += found
-    return pages
+    return pages if repeat else list(dict.fromkeys(pages))
 
 
 def color(text):

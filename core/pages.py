@@ -71,7 +71,7 @@ def split(job):
             text = job["ranges"].strip()
             if not text:
                 raise ToolError("Write the pages for each file, for example 1-3, 4-10.")
-            groups = [(part.strip(), page_list(part, total)) for part in text.split(",") if part.strip()]
+            groups = [(part.strip(), page_list(part, total, repeat=True)) for part in text.split(",") if part.strip()]
         else:
             starts = sorted({max(0, t[2] - 1): t[1] for t in reversed(_bookmarks(doc)) if t[0] == 1}.items())
             if not starts:
@@ -107,7 +107,7 @@ def extract_pages(job):
     for path, doc in job.each_pdf():
         if not job["pages"].strip():
             raise ToolError("Write which pages to take out, for example 2, 5-7.")
-        _pick(job, path, page_list(job["pages"], len(doc)), job.out(path, " - extracted"))
+        _pick(job, path, page_list(job["pages"], len(doc), repeat=True), job.out(path, " - extracted"))
 
 
 def rotate(job):
