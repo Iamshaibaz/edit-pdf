@@ -106,7 +106,9 @@ class FromPdf(ToolCase):
     def test_decimal_commas_stay_as_written(self):
         import openpyxl
         for rows, want in (([("Tee", "12,50"), ("Tisch", "1.250"), ("Kisten", "1250")], ["12,50", "1.250", 1250]),
-                           ([("Tea", "12.50"), ("Desk", "12,50,000"), ("List", "10,11,12")], [12.5, 1250000, "10,11,12"])):
+                           ([("Tea", "12.50"), ("Desk", "12,50,000"), ("List", "10,11,12")], [12.5, 1250000, "10,11,12"]),
+                           ([("1.", "1.1"), ("2.", "1.2"), ("Tee", "12,50"), ("Tisch", "1.250")], [1.1, 1.2, "12,50", "1.250"]),
+                           ([("Tisch", "1.250.000"), ("Stuhl", "1.250")], ["1.250.000", "1.250"])):
             doc = pymupdf.open()
             grid(doc.new_page(), 72, 100, rows)
             sheet = openpyxl.load_workbook(next(self.convert(doc, "pdf-excel"))).worksheets[0]
