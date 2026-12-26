@@ -213,6 +213,26 @@ class Optimize(ToolCase):
         self.assertTrue(all(max(c) - min(c) < 4 for _, c in pix.getcolors(10000)))
         self.assertIn("Invoice 118", page.get_text())
         self.assertEqual([w.field_value for w in page.widgets()], ["Asha"])
+        # Nothing is ticked, or written in another way, by making it gray.
+        doc = pymupdf.open()
+        page = doc.new_page()
+        field, one, two, amount, on, off, said = (doc.get_new_xref() for _ in range(7))
+        for look, tick in ((on, "0 1 1 0 k 0 0 20 20 re f 0 g 5 5 10 10 re f"), (off, "1 0 0 rg 0 0 20 20 re f"), (said, "BT 0 0 1 rg /Helv 4 Tf 1 4 Td ($1,250.00) Tj ET")):
+            doc.update_object(look, "<</Type/XObject/Subtype/Form/BBox[0 0 20 20]>>")
+            doc.update_stream(look, tick.encode())
+        box = "/Type/Annot/Subtype/Widget/MK<</BG[1 0 0]>>/F 4"
+        doc.update_object(field, f"<</FT/Btn/Ff 49152/T(size)/V/One/Kids[{one} 0 R {two} 0 R]>>")
+        doc.update_object(one, f"<<{box}/Parent {field} 0 R/Rect[100 700 120 720]/AS/One/AP<</N<</One {on} 0 R/Off {off} 0 R>>>>>>")
+        doc.update_object(two, f"<<{box}/Parent {field} 0 R/Rect[200 700 220 720]/AS/Off/AP<</N<</Two {on} 0 R/Off {off} 0 R>>>>>>")
+        doc.update_object(amount, f"<<{box}/FT/Tx/T(amount)/V(1250)/DA(/Helv 12 Tf 0 0 1 rg)/Rect[100 600 200 620]/AP<</N {said} 0 R>>>>")
+        doc.xref_set_key(page.xref, "Annots", f"[{one} 0 R {two} 0 R {amount} 0 R]")
+        doc.xref_set_key(doc.pdf_catalog(), "AcroForm", f"<</Fields[{field} 0 R {amount} 0 R]>>")
+        doc.save(path)
+        doc = self.pdf("grayscale", path)
+        self.assertTrue(all(max(c) - min(c) < 4 for _, c in doc[0].get_pixmap().pil_image().getcolors(10000)))
+        self.assertIn("$1,250.00", doc[0].get_text())
+        ticked = [doc.xref_get_key(w.xref, "AS")[1] for w in doc[0].widgets()]
+        self.assertEqual((ticked[:2], doc.xref_get_key(edit.refs(doc, next(doc[0].widgets()).xref, "Parent")[0], "V")[1]), (["/One", "/Off"], "/One"))
         doc = pymupdf.open()
         p = doc.new_page()
         p.add_highlight_annot((50, 50, 100, 70))

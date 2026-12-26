@@ -293,36 +293,50 @@ def ocr(job):
 
 def grayscale(job):
     for path, doc in job.each_pdf():
-        tinted = set()
-        doc.recolor(1)   # also how notes look, so drawing those anew would only lose their words and style
+        # recolor() makes pages gray, and how notes look, but no form boxes. So one note carries their looks for a while:
+        # drawing the boxes anew could change what is ticked, and the way an amount or a date is written.
+        first, carrier, looks = doc.page_xref(0), doc.get_new_xref(), set()
+        had = doc.xref_get_key(first, "Annots")[1]
+        doc.update_object(carrier, "<</Type/Annot/Subtype/Stamp/F 2/Rect[0 0 1 1]>>")
+        doc.xref_set_key(first, "Annots", f"[{' '.join(f'{x} 0 R' for x in [*edit.refs(doc, first, 'Annots'), carrier])}]")
         for page in doc:
-            boxes = [w.xref for w in page.widgets() if w.field_type != pymupdf.PDF_WIDGET_TYPE_SIGNATURE]
-            notes = [a.xref for a in page.annots()]
-            for x in notes + boxes:
+            signed = {w.xref for w in page.widgets() if w.field_type == pymupdf.PDF_WIDGET_TYPE_SIGNATURE}
+            for x, kind, _ in page.annot_xrefs():
+                if x in signed:
+                    continue
                 for key in ("C", "IC", "MK/BG", "MK/BC"):
-                    rgb = doc.xref_get_key(x, key)[1].strip("[]").split()
-                    if len(rgb) == 3:
-                        doc.xref_set_key(x, key, "[%g]" % _gray(rgb))
-                        tinted.add(x)
+                    at, inner = spoken.find(doc, x, *key.split("/")[:-1])
+                    inner += key.split("/")[-1]
+                    values = doc.xref_get_key(at, inner)[1].strip("[]").split()
+                    if len(values) in (3, 4):
+                        doc.xref_set_key(at, inner, "[%g]" % _gray(values))
                 for owner in (x, *edit.refs(doc, x, "Parent")):   # a form box may leave its style to its field
                     style = doc.xref_get_key(owner, "DA")[1]
-                    gray = re.sub(r"([\d.]+) +([\d.]+) +([\d.]+) +rg", lambda m: "%g g" % _gray(m.groups()), style)
+                    gray = re.sub(r"((?:[\d.]+\s+){3,4})(?:rg|k)\b", lambda m: "%g g" % _gray(m[1].split()), style)
                     if gray != style:
                         doc.xref_set_key(owner, "DA", pymupdf.get_pdf_str(gray))
-                        tinted.add(owner)
-                    if owner in tinted:
-                        tinted.add(x)
-            for x in notes:
-                if doc.xref_get_key(x, "AP/N")[0] == "null":
-                    page.load_annot(x).update()
-            for x in boxes:   # recolor() leaves these out
-                if x in tinted:
-                    page.load_widget(x).update()
+                parts, seen = edit.refs(doc, x, "AP") if kind == pymupdf.PDF_ANNOT_WIDGET else [], set()
+                for n in parts:   # one look for each state, such as on and off
+                    if doc.xref_is_stream(n):
+                        looks.add(n)
+                    elif n not in seen:
+                        seen.add(n)
+                        parts += map(int, layers.REF.findall(doc.xref_object(n, compressed=True)))
+        doc.xref_set_key(carrier, "AP", f"<<{''.join(f'/N{n} {n} 0 R' for n in looks)}>>")
+        doc.recolor(1)
+        doc.xref_set_key(first, "Annots", had)
+        for page in doc:
+            for note in page.annots():
+                if note.xref != carrier and doc.xref_get_key(note.xref, "AP/N")[0] == "null":
+                    note.update()
         job.save(doc, job.out(path, " - grayscale"))
 
 
-def _gray(rgb):
-    return sum(float(v) * share for v, share in zip(rgb, (0.299, 0.587, 0.114)))
+def _gray(values):
+    if len(values) == 4:   # inks: cyan, magenta, yellow and black
+        *inks, black = map(float, values)
+        values = [(1 - v) * (1 - black) for v in inks]
+    return sum(float(v) * share for v, share in zip(values, (0.299, 0.587, 0.114)))
 
 
 def _bake(doc):
