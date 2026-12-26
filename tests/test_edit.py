@@ -70,6 +70,32 @@ class EditPage(ToolCase):
             edit.delete_annot(page, a)
         self.assertEqual(list(self.save().annots()), [])
 
+    def test_moved_strokes_keep_their_look(self):
+        for rotation in (0, 90, 180, 270):
+            for stored in (True, False):   # some programs leave the drawing to the reader
+                self.doc = pymupdf.open()
+                page = self.doc.new_page()
+                page.set_rotation(rotation)
+                m = page.derotation_matrix
+                ink = page.add_ink_annot([[tuple(pymupdf.Point(p) * m) for p in ((300, 500), (350, 510), (400, 500))]])
+                ink.set_border(width=9)
+                ink.set_opacity(0.4)
+                line = page.add_line_annot(pymupdf.Point(300, 400) * m, pymupdf.Point(400, 400) * m)
+                line.set_border(width=3, dashes=[4, 3])
+                for a in (ink, line):
+                    a.update()
+                    if not stored:
+                        self.doc.xref_set_key(a.xref, "AP", "null")
+                page = self.save()
+                before = page.get_pixmap(clip=(280, 380, 420, 530))
+                for a in [a.xref for a in page.annots()]:
+                    edit.move_annot(page, a, 40, -25)
+                page = self.save()
+                self.assertLooksLike(before, page.get_pixmap(clip=(320, 355, 460, 505)), 0.3)
+                ink, line = page.annots()
+                self.assertEqual((round(ink.opacity, 1), line.border["dashes"]), (0.4, (4, 3)))
+                self.assertLess(max(abs(p - q) for p, q in zip(pymupdf.Point(line.vertices[0]) * page.rotation_matrix, (340, 375))), 0.1)
+
     def test_redact_removes_but_whiteout_covers(self):
         page = self.page(90)
         r = (page.search_for("banana")[0] * page.rotation_matrix).normalize()

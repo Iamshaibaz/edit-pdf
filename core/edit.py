@@ -5,7 +5,7 @@ from urllib.parse import quote
 import pymupdf
 
 from . import draw, spoken
-from .upright import upright
+from .upright import PAIR, REF, upright
 
 MARKS = {"highlight": "add_highlight_annot", "underline": "add_underline_annot", "strike": "add_strikeout_annot"}
 MOVABLE = {pymupdf.PDF_ANNOT_SQUARE, pymupdf.PDF_ANNOT_CIRCLE, pymupdf.PDF_ANNOT_INK, pymupdf.PDF_ANNOT_LINE,
@@ -231,24 +231,20 @@ def set_note(page, xref, text):
 
 
 def move_annot(page, xref, dx, dy):
-    a, m = _annot(page, xref), page.derotation_matrix
+    a, m, doc = _annot(page, xref), page.derotation_matrix, page.parent
     step = pymupdf.Point(dx, dy) * m - pymupdf.Point(0, 0) * m
-    kind, info, border, colors = a.type[0], a.info, a.border, a.colors
-    if kind in (pymupdf.PDF_ANNOT_LINE, pymupdf.PDF_ANNOT_INK):
-        # These are made of points, which have to move along with the box.
-        points, ends = a.vertices, a.line_ends
-        page.delete_annot(a)
-        if kind == pymupdf.PDF_ANNOT_LINE:
-            new = page.add_line_annot(*(pymupdf.Point(p) + step for p in points))
-            new.set_line_ends(*ends)
-        else:
-            new = page.add_ink_annot([[tuple(pymupdf.Point(p) + step) for p in s] for s in points])
-        new.set_border(width=border["width"])
-        new.set_colors(stroke=colors["stroke"], **({"fill": colors["fill"]} if colors.get("fill") else {}))
-        new.set_info(info)
-        new.update()
-    else:
+    if a.type[0] not in (pymupdf.PDF_ANNOT_LINE, pymupdf.PDF_ANNOT_INK):
         a.set_rect(a.rect + (step.x, step.y, step.x, step.y))
+        a.update()
+        return
+    # These are made of points, which have to move along with the box. The stored look follows the box by
+    # itself, so it is not drawn again: strength, dashes and line ends stay as they were.
+    drawn, step = doc.xref_get_key(xref, "AP/N")[0] == "xref", step / draw.unit(page)
+    for key in ("Rect", "L", "InkList"):
+        kind, value = doc.xref_get_key(xref, key)
+        if kind == "array" and not REF.search(value):
+            doc.xref_set_key(xref, key, PAIR.sub(lambda p: f"{float(p[1]) + step.x:g} {float(p[2]) - step.y:g}", value))
+    if not drawn:
         a.update()
 
 
