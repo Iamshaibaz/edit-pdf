@@ -780,7 +780,9 @@ class Ui(ToolCase):
         t.run()
         wait(lambda: t.process is None)
         self.assertTrue(t.failed)
-        self.assertIn("good - rotated.pdf", [w.text() for w in t.done.findChildren(QLabel)])
+        said = [w.text() for w in t.done.findChildren(QLabel)]
+        self.assertIn("good - rotated.pdf", said)
+        self.assertIn("bad.pdf is damaged. Repair PDF may be able to rescue it.", said)
 
     def test_search_tools(self):
         h = self.w.home

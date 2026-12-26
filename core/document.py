@@ -25,7 +25,10 @@ def open_pdf(path, password="", data=None):
     """Open a PDF file, unlocking it when needed. `data`: what is in it, when that was read before."""
     if not data:
         open(path, "rb").close()   # says so when reading is not allowed; PyMuPDF would call the file damaged
-    doc = pymupdf.open("pdf", data) if data else pymupdf.open(str(path))
+    try:
+        doc = pymupdf.open("pdf", data) if data else pymupdf.open(str(path))
+    except pymupdf.FileDataError:   # its own words are about a stream or a long path
+        raise ValueError(f"{Path(path).name} is damaged. Repair PDF may be able to rescue it.") from None
     if not doc.is_pdf:
         raise ValueError(f"{Path(path).name} is not a PDF.")
     # Kept here, because asking a file again once it is unlocked makes the rest of it unreadable.
