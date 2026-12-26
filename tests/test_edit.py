@@ -143,6 +143,26 @@ class EditPage(ToolCase):
         self.assertNotIn(b"Secret plan", left)
         self.assertEqual(left.count(b"Open door"), 2)
 
+    def test_descriptions_of_other_pages_stay(self):
+        def paper():
+            doc = pymupdf.open(self.report(pages=2))
+            tags = [doc.get_new_xref() for _ in range(4)]
+            for tag, about in zip(tags, (f"/Pg {doc[0].xref} 0 R/Alt(Over the harbour)", f"/Pg {doc[1].xref} 0 R/Alt(Over the city)",
+                                         "/ActualText(over a second line)", f"/Pg {doc[0].xref} 0 R/P {tags[2]} 0 R")):
+                doc.update_object(tag, f"<</Type/StructElem/S/P{about}>>")
+            doc.xref_set_key(doc.pdf_catalog(), "StructTreeRoot", f"<</K {tags[0]} 0 R>>")
+            return pymupdf.open("pdf", doc.tobytes()), tags[:3]
+
+        def said(doc, tags):
+            return ["(" in doc.xref_object(x, compressed=True) for x in tags]
+        doc, tags = paper()
+        edit.redact(doc[0], (60, 134, 200, 148))   # "over a second line."
+        self.assertEqual(said(doc, tags), [False, True, False])
+        doc, tags = paper()
+        line = next(ln for ln in textedit.page_lines(doc[0]) if "banana" in ln.text)
+        doc = textedit.replace_line(doc.tobytes(), 0, line, line.text.replace("with the word", "with a word")).doc
+        self.assertEqual(said(doc, tags), [True, True, True])
+
     def test_forms(self):
         page = self.page()
         edit.add_field(page, "text", (300, 500, 450, 520))

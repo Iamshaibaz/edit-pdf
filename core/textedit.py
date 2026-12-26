@@ -483,9 +483,8 @@ def remove_letters(page, line, start, stop):
     page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE,
                           graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
                           text=pymupdf.PDF_REDACT_TEXT_REMOVE)
-    words -= spoken.words_on(page)
-    spoken.forget(page, words)
-    spoken.forget_tags(page.parent, words)
+    spoken.forget(page, words - spoken.words_on(page))
+    spoken.forget_tags(page.parent, [line.text], page)
 
     left = [(ln["kind"], tuple(round(v) for v in ln["from"])) for ln in page.get_links()]
     for ln in links:   # removing text also drops links lying on it

@@ -10,7 +10,8 @@ from string import punctuation
 KEYS = ("ActualText", "Alt", "E")
 STRING = rb"\((?:\\.|[^\\()])*\)|<[0-9A-Fa-f\s]*>"
 COPY = re.compile(rb"/(?:ActualText|Alt|E)\s*(" + STRING + rb")", re.S)
-PART = re.compile(rb"<<(?:" + STRING + rb"|[^<>()])*>>\s*BDC(\s*EMC)?", re.S)   # the copy stands on the page itself
+INNER = rb"(?:" + STRING + rb"|[^<>()])*"
+PART = re.compile(rb"<<(?:" + STRING + rb"|<<" + INNER + rb">>|[^<>()])*>>\s*BDC(\s*EMC)?", re.S)   # the copy stands on the page itself
 NAMED = re.compile(rb"/([^\s/<>()\[\]{}%]+)\s+BDC\s*EMC")                           # it stands in a list, and nothing is shown any more
 NOTED = re.compile(r"/(?:ActualText|Alt|E|T)\s*[(<]")
 
@@ -33,13 +34,13 @@ def _plain(raw):
 
 def _holds(said, words):
     """Whether a copy holds one of these words. A copy of one or two letters alone may be a syllable needed elsewhere."""
-    said = said.lower()
-    parts = said.split()
+    parts = said.lower().split()
+    said = " ".join(parts)
     return any(w in said if len(w) > 2 else len(parts) > 1 and w in parts for w in words)
 
 
 def _bare(words):
-    return {w.strip(punctuation).lower() or w for w in words}
+    return {" ".join(w.split()).strip(punctuation).lower() or w for w in words}
 
 
 def _find(doc, xref, *names):
@@ -78,13 +79,26 @@ def forget(page, words):
                     doc.xref_set_key(own, inside + key, "null")
 
 
-def forget_tags(doc, words):
-    """The same for the outline of a tagged PDF: headings, paragraphs, tables and so on."""
+def forget_tags(doc, words, page=None):
+    """The same for the outline of a tagged PDF: headings, paragraphs, tables and so on.
+
+    With `page`, only for what stands on it: descriptions of pictures on other pages may well use the same words."""
     words = _bare(words)
-    if words and doc.xref_get_key(doc.pdf_catalog(), "StructTreeRoot")[0] != "null":
-        for x in range(1, doc.xref_length()):   # there can be many thousands, and reading each key is slow
-            if NOTED.search(doc.xref_object(x, compressed=True)) and doc.xref_get_key(x, "S")[0] == "name":
-                for key in (*KEYS, "T"):
-                    kind, said = doc.xref_get_key(x, key)
-                    if kind == "string" and _holds(said, words):
-                        doc.xref_set_key(x, key, "null")
+    if not words or doc.xref_get_key(doc.pdf_catalog(), "StructTreeRoot")[0] == "null":
+        return
+    here, near, notes = page and re.compile(rf"\b{page.xref} 0 R"), set(), {}
+    for x in range(1, doc.xref_length()):   # there can be many thousands, and reading each key is slow
+        tag = doc.xref_object(x, compressed=True)
+        if NOTED.search(tag):
+            notes[x] = tag
+        if page and here.search(tag):
+            while x not in near and doc.xref_get_key(x, "S")[0] == "name":   # and the parts it belongs to
+                near.add(x)
+                kind, up = doc.xref_get_key(x, "P")
+                x = int(up.split()[0]) if kind == "xref" else x
+    for x, tag in notes.items():
+        if doc.xref_get_key(x, "S")[0] == "name" and (x in near or not page or "/Pg" not in tag):
+            for key in (*KEYS, "T"):
+                kind, said = doc.xref_get_key(x, key)
+                if kind == "string" and _holds(said, words):
+                    doc.xref_set_key(x, key, "null")

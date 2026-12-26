@@ -131,7 +131,7 @@ def redact(page, rect, fill=(0, 0, 0)):
                           graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_TOUCHED)
     gone = before - spoken.words_on(page)
     spoken.forget(page, gone)
-    spoken.forget_tags(page.parent, gone)
+    spoken.forget_tags(page.parent, gone, page)
 
 
 def crop(doc, pages, rect):

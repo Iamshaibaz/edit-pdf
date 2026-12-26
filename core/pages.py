@@ -461,7 +461,7 @@ def redact(job):
     # Like the search on a page: capital letters and line breaks make no difference.
     any_word = re.compile("|".join(r"\s+".join(map(re.escape, w.split())) for w in sorted(words, key=len, reverse=True)), re.I)
     for path, doc in job.each_pdf():
-        hits, pictures, gone = 0, 0, set(words)
+        hits = pictures = 0
         for page in doc:
             _, crop = doc.xref_get_key(page.xref, "CropBox")   # what was cropped away is still in the file
             doc.xref_set_key(page.xref, "CropBox", f"[{' '.join(f'{v:.5f}' for v in page.mediabox)}]")
@@ -489,11 +489,10 @@ def redact(job):
                 page.add_redact_annot(q, fill=fill)
             if found:
                 page.apply_redactions()
-            gone |= set(before - spoken.words_on(page))
-            spoken.forget(page, gone)
+            spoken.forget(page, {*words, *(before - spoken.words_on(page))})
             pictures += not page.get_text().strip() and bool(page.get_images())
             doc.xref_set_key(page.xref, "CropBox", crop)
-        spoken.forget_tags(doc, gone)
+        spoken.forget_tags(doc, words)
         for n, (_, title, *_) in enumerate(doc.get_toc()):
             if any_word.search(title):
                 doc.set_toc_item(n, title=any_word.sub("", title).strip() or "\u2026")
