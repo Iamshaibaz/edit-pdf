@@ -147,16 +147,17 @@ def _attribute(tag, name):
     return html.unescape(next(filter(None, m.groups()), "")) if m else ""
 
 
-def _pictures(text, find):
+def _pictures(text, find, lost=lambda: None):
     """Put the pictures that `find` has into the text itself; of all others only the description stays."""
     def show(m):
         source, wide, about = (_attribute(m[0], name) for name in ("src", "width", "alt"))
         if source.startswith("data:"):
             return m[0]
-        data = find(unquote(source))
         try:
+            data = find(unquote(source))
             pymupdf.Pixmap(data)
         except Exception:   # nothing there, or of a kind that MuPDF doesn't know
+            lost()
             return f"[{html.escape(about)}]" if about else ""
         wide = f' width="{min(int(wide), 480)}"' if wide.isdecimal() else ""
         return f'<img{wide} src="data:image/png;base64,{base64.b64encode(data).decode()}"/>'
@@ -171,8 +172,9 @@ def _mail_text(part):
     if part.is_multipart() and kind.startswith("multipart/"):
         inside = list(part.iter_parts())
         if kind == "multipart/alternative":   # the same text several times; the last one is the fullest
-            inside = next(([p] for p in reversed(inside) if any(_mail_text(p))), [])
-        elif kind == "multipart/related":   # a page, then the pictures in it
+            yield from next(filter(any, (list(_mail_text(p)) for p in reversed(inside))), ())
+            return
+        if kind == "multipart/related":   # a page, then the pictures in it
             inside = inside[:1]
         for p in inside:
             yield from _mail_text(p)
@@ -198,8 +200,8 @@ def _mail_files(mail):
 def _loosen(m):
     """Mails use tables to place things, which gives narrow columns on paper. Only one that holds rows and columns stays."""
     if m[1]:
-        cells = [len(re.findall(r"(?i)<t[dh]\b", row)) for row in re.split(r"(?i)<tr\b", m[1])[1:]]
-        if len(cells) > 1 and min(cells) > 1:
+        rows = [cells for row in re.split(r"(?i)<tr\b", m[1])[1:] if (cells := re.findall(r"(?i)<t[dh]\b[^>]*", row))]
+        if sum(len(cells) > 1 for cells in rows) > 1 and all(len(cells) > 1 or "colspan" in cells[0].lower() for cells in rows):
             return m[1]
     return re.sub(r"(?i)<(/?)(?:table|tbody|thead|tfoot|tr|td|th)\b[^>]*>", r"<\1div>", m[0])
 
@@ -223,10 +225,9 @@ def markdown_html(job, path):
 
     def find(name):   # only what lies beside the document or below it
         file = (folder / name).resolve()
-        if ext(file) in IMAGES and file.is_relative_to(folder) and file.is_file():
-            return file.read_bytes()
-        job.note(f"Pictures that aren't in the folder of {Path(path).name} were left out.")
-    return _pictures(markdown.markdown(decode(Path(path).read_bytes()), extensions=["tables", "fenced_code", "sane_lists"]), find)
+        return file.read_bytes() if ext(file) in IMAGES and file.is_relative_to(folder) else None
+    return _pictures(markdown.markdown(decode(Path(path).read_bytes()), extensions=["tables", "fenced_code", "sane_lists"]), find, lambda: job.note(
+        f"Some pictures of {Path(path).name} were left out. They have to be in its folder, as PNG, JPG, GIF, BMP or TIFF."))
 
 
 def text_html(job, path):
@@ -235,7 +236,8 @@ def text_html(job, path):
         return markdown_html(job, path)
     if kind == "eml":
         return mail_html(path)
-    rows = html.escape(decode(Path(path).read_bytes())).replace("\t", "    ").split("\n")
+    text = re.sub(r"[!-~]{2000}", r"\g<0>\n", decode(Path(path).read_bytes()))   # a file packed into one word would take MuPDF minutes
+    rows = html.escape(text).replace("\t", "    ").split("\n")
     if kind == "txt":
         return "".join(f"<p style='margin:0;white-space:pre-wrap'>{r or '&nbsp;'}</p>" for r in rows)
     return "".join(f"<pre style='margin:0;white-space:pre-wrap'>{r or ' '}</pre>" for r in rows)

@@ -112,7 +112,7 @@ Content-Type: multipart/related; boundary=Y
 --Y
 Content-Type: text/html
 
-<div style="width:900px">{"wide " * 40}</div>{story}<table><tr><td>Tea</td><td>4.00</td></tr><tr><td>Milk</td><td>1.00</td></tr></table>
+<div style="width:900px">{"wide " * 40}</div>{story}<table><tr><td colspan="2">Order 7</td></tr><tr><td>Tea</td><td>4.00</td></tr><tr><td>Milk</td><td>1.00</td></tr><tr></tr></table>
 <img src="cid:pic@1" width="900"><img src="http://track.er/x">
 --Y
 Content-Type: image/png
@@ -150,9 +150,9 @@ hello
         (self.dir / "notes/img").mkdir(parents=True)
         for name in "notes/img/in it.png", "outside.png":
             self.file(name, picture())
-        doc = self.pdf("text-pdf", self.file("notes/a.md", "![one](<img/in it.png>) ![other](../outside.png) ![web](http://a.b/c.png)"))
+        doc = self.pdf("text-pdf", self.file("notes/a.md", "![one](<img/in it.png>) ![other](../outside.png) ![web](http://a.b/c.png) ![long](%s.png)" % ("x" * 5000)))
         self.assertEqual(len(doc[0].get_images()), 1)
-        self.assertIn("[other] [web]", doc[0].get_text())
+        self.assertIn("[other] [web] [long]", doc[0].get_text())
         self.assertIn("left out", self.job.notes[0])
 
     def test_office(self):
