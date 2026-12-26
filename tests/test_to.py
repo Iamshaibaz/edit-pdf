@@ -208,12 +208,12 @@ hello
                 self.run_tool(tool, *files)
         with self.assertRaisesRegex(ToolError, "bad.jpg"):
             self.run_tool("img-pdf", files[1])
-        # What was made before an error is still told to the window.
-        request = {"tool": "rotate", "files": [str(self.report()), str(self.file("bad.pdf", "%PDF-1.4 rubbish"))], "options": {}, "folder": str(self.dir)}
+        # What was made before an error is still told to the window, and what there is to know about it.
+        request = {"tool": "repair", "files": [str(self.report()), str(self.file("bad.pdf", "%PDF-1.4 rubbish"))], "options": {}, "folder": str(self.dir)}
         said = subprocess.run([sys.executable, "-m", "core.worker"], input=json.dumps(request), capture_output=True, text=True,
                               cwd=Path(to_pdf.__file__).parent.parent).stdout.splitlines()[-1]
+        self.assertEqual((len(json.loads(said)["results"]), json.loads(said)["notes"]), (1, ["report.pdf: 3 pages recovered"]))
         self.assertTrue(json.loads(said)["error"])
-        self.assertEqual(len(json.loads(said)["results"]), 1)
 
     def test_ebook(self):
         book = self.run_tool("pdf-epub", self.report())[0]

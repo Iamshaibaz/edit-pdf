@@ -24,7 +24,7 @@ def main():
     job.made = lambda path: say(made=str(path))   # so that Cancel can remove it
 
     def failed(text):   # with what was made before
-        say(error=text, results=[str(p) for p in job.results])
+        say(error=text, results=[str(p) for p in job.results], notes=job.notes)
 
     try:
         tool.run(job)
