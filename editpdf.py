@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Blue Pencil: a PDF editor and toolbox for Linux and macOS."""
+import os
 import sys
+from pathlib import Path
 
 from PySide6.QtCore import QEvent, QTimer
 from PySide6.QtGui import QIcon
@@ -50,6 +52,8 @@ def main():
     app.window.show()
     if len(sys.argv) > 1:
         app.window.take_files(sys.argv[1:])
+    elif os.getcwd() == "/":   # where the Finder starts an app, and the first Open would show the whole disk
+        os.chdir(Path.home())
     sys.exit(app.exec())
 
 

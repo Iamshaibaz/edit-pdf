@@ -265,7 +265,7 @@ class ToolPage(QWidget):
                 path, _ = QFileDialog.getOpenFileName(self, "Choose a picture", "", "Pictures (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff *.heic)")
                 if path:
                     w.path = path
-                    w.setText(Path(path).name[:34])
+                    w.setText(Path(path).name[:34].replace("&", "&&"))   # one alone would underline the next letter
             w.clicked.connect(choose)
             return w, lambda: w.path
         if kind == "scanner":
@@ -353,7 +353,7 @@ class ToolPage(QWidget):
 
     def _show_where(self):
         first = {"scan": "Documents", "web-pdf": "Downloads"}.get(self.tool.id, "Same folder as the file")
-        self.where.setText(self.folder.name or "/" if self.folder else first)
+        self.where.setText(self.folder.name.replace("&", "&&") or "/" if self.folder else first)
 
     # ---- running ----
     def run(self):

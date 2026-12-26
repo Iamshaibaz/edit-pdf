@@ -38,7 +38,7 @@ def build(window):
     def fill_recent():
         recent.clear()
         for path in window.recent_there()[:12]:
-            recent.addAction(path.rsplit("/", 1)[-1], lambda p=path: window.open_path(p))
+            recent.addAction(path.rsplit("/", 1)[-1].replace("&", "&&"), lambda p=path: window.open_path(p))
         recent.menuAction().setEnabled(not recent.isEmpty())
     file.aboutToShow.connect(fill_recent)
     file.addSeparator()
