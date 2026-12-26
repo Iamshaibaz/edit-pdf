@@ -1,4 +1,6 @@
+import base64
 import http.server
+import io
 import json
 import os
 import socketserver
@@ -23,6 +25,30 @@ class ToPdf(ToolCase):
         path = self.dir / name
         path.write_bytes(data if isinstance(data, bytes) else data.encode())
         return path
+
+    def serve(self, pages):
+        """The address of a small web server; `calls` counts who comes by."""
+        self.calls = 0
+
+        class Pages(http.server.BaseHTTPRequestHandler):
+            def setup(handler):
+                self.calls += 1
+                super().setup()
+
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                kind, data = pages.get(self.path, ("text/html", b""))
+                self.send_response(200)
+                self.send_header("Content-Type", kind)
+                self.end_headers()
+                self.wfile.write(data)
+        server = Server(("127.0.0.1", 0), Pages)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_port}"
 
     def test_images(self):
         files = [self.file("a.png", picture()), self.file("b.jpg", picture("JPEG")), self.file("c.bmp", picture("BMP"))]
@@ -91,6 +117,21 @@ class ToPdf(ToolCase):
         self.assertIn("from script", text)
         with self.assertRaisesRegex(ToolError, "Check the address"):
             self.run_tool("web-pdf", address="http://127.0.0.1:9/none")
+
+    def test_html_file_reads_no_other_files_and_calls_nobody(self):
+        url = self.serve({})
+        self.file("red.png", picture())
+        self.file("inner.html", "inner page")
+        self.file("secret.txt", "SECRET")
+        text = self.pdf("web-pdf", self.file("page.html", f"""<h1>Bill</h1><img src="red.png"><iframe src="inner.html"></iframe>
+            <iframe src="secret.txt"></iframe><iframe src="./"></iframe><link rel="preconnect" href="{url}"><script>
+            const get = new XMLHttpRequest(); get.onload = () => document.body.append(get.responseText); get.open('GET', 'secret.txt'); get.send()
+            new WebSocket('{url.replace("http", "ws")}/')</script>"""))[0]
+        self.assertTrue(text.get_images())
+        self.assertIn("inner page", text.get_text())
+        self.assertNotIn("SECRET", text.get_text())
+        self.assertNotIn("secret.txt", text.get_text())
+        self.assertEqual(self.calls, 0)
 
     def test_scan(self):
         def scanner(cmd, **_):
