@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pymupdf
 
-from core import textedit
+from core import edit, textedit
 from core.document import NeedPassword, PdfFile
 from core.system import MAC
 
@@ -59,6 +59,15 @@ class Document(unittest.TestCase):
         self.assertTrue(f.dirty)
         f.redo()
         self.assertFalse(f.dirty)
+
+    def test_notes_keep_their_numbers_when_saved(self):
+        f = PdfFile.open(self.path, "user")
+        for n in range(3):
+            edit.add_note(f.doc[0], (100 + 60 * n, 200), f"note {n}")
+        edit.delete_annot(f.doc[0], next(f.doc[0].annots()).xref)
+        before = [(a.xref, a.info["content"]) for a in f.doc[0].annots()]
+        f.save()
+        self.assertEqual([(a.xref, a.info["content"]) for a in f.doc[0].annots()], before)
 
     def test_failed_save_keeps_old_file(self):
         f = PdfFile.open(self.path, "user")

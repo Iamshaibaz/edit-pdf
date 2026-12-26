@@ -10,6 +10,7 @@ from .system import copy_tags
 
 KEEP = pymupdf.PDF_ENCRYPT_KEEP
 MAX_STEPS, MAX_UNDO_BYTES = 50, 400_000_000
+BIG = 1 << 31   # MuPDF crashes on a file of 2 GB and more that is in memory
 
 
 class NeedPassword(Exception):
@@ -70,8 +71,8 @@ class PdfFile:
 
     @classmethod
     def open(cls, path, password=""):
-        # All of it now: another program may write to the file while it is open. MuPDF crashes on 2 GB and more in memory.
-        data = Path(path).read_bytes() if os.path.getsize(path) < 1 << 31 else None
+        # All of it now: another program may write to the file while it is open.
+        data = Path(path).read_bytes() if os.path.getsize(path) < BIG else None
         doc = open_pdf(path, password, data)
         for n in range(len(doc)):   # a file that was cut off can list pages it doesn't have, and saving would lose more
             xref = doc.page_xref(n)   # 0 when the page is written right into the list of pages
@@ -148,8 +149,12 @@ class PdfFile:
 
     def save(self, path=None):
         path = Path(path or self.path)
-        # Without changes a copy is the same to the last byte, or a digital signature would break.
-        same = self._data and not self.dirty and not self._repaired
-        data = self._data if same else self.doc.tobytes(garbage=3, deflate=True, encryption=KEEP)
+        if self._data and not self.dirty and not self._repaired:   # the same to the last byte, or a digital signature would break
+            data = self._data
+        else:
+            # Tidying up gives everything a new number, and the window still knows the selected note by its old one.
+            # So a copy is tidied, unless it is too big for that.
+            data = self.snapshot()
+            data = (self.load(data) if len(data) < BIG else self.doc).tobytes(garbage=3, deflate=True, encryption=KEEP)
         write_file(path, data)
         self.path, self._saved, self._data = path, self._state, data
