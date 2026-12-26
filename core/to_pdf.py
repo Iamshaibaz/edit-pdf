@@ -6,15 +6,19 @@ import datetime
 import fcntl
 import html
 import io
+import os
 import re
+import signal
 import subprocess
 import sys
 import zipfile
+import zlib
 from pathlib import Path
 from urllib.parse import unquote
 
 import pymupdf
 
+from .document import NeedPassword, open_pdf
 from .job import ToolError, is_pdf
 from .system import cache_folder, libreoffice, program
 
@@ -49,6 +53,10 @@ def office(job, path, kind="pdf"):
                             "--convert-to", kind, "--outdir", str(out), str(Path(path).resolve())],
                            capture_output=True, timeout=300)
     except subprocess.TimeoutExpired:
+        if os.getpgrp() == os.getpid():   # on Linux only its starter has ended; the tool's group holds the program itself
+            before = signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            os.killpg(0, signal.SIGTERM)
+            signal.signal(signal.SIGTERM, before)
         raise ToolError(f"{Path(path).name} took too long to convert.") from None
     made = [p for p in out.iterdir() if p.suffix == f".{kind.split(':')[0]}"]
     if not made:
@@ -247,11 +255,10 @@ def web_pdf(job, address, landscape=False):
 def convert(job, path):
     """Path of a PDF made from any supported file."""
     kind = ext(path)
-    if is_pdf(path):   # includes most .ai files
-        return path
-    n = len(list(job.temp.iterdir()))
-    out = job.temp / f"made{n}.pdf"
+    out = job.temp / f"made{len(list(job.temp.iterdir()))}.pdf"
     try:
+        if is_pdf(path):   # includes most .ai files
+            return path
         if kind in IMAGES:
             doc = pymupdf.open()
             add_image(doc, path, job.options)
@@ -271,42 +278,85 @@ def convert(job, path):
             return office(job, path)
         else:
             raise ToolError(f"{Path(path).name}: this kind of file can't be turned into a PDF.")
-    except (ToolError, OSError, subprocess.TimeoutExpired):
+    except ToolError:
         raise
     except Exception as ex:
-        raise ToolError(f"{Path(path).name} could not be read; it may be damaged. ({ex})") from ex
+        if isinstance(ex, OSError) and ex.errno and str(ex.filename) != str(path):   # a full disk, say, isn't the file's fault
+            raise
+        why = getattr(ex, "strerror", None) or ("" if isinstance(ex, (OSError, pymupdf.FileDataError)) else ex)
+        raise ToolError(f"{Path(path).name} could not be read; it may be damaged." + (f" ({why})" if why else "")) from ex
     return out
 
 
+def tell(job, failed):
+    """What didn't work goes below the results, or is the error when there are none."""
+    failed = failed[:5] + ([f"{len(failed) - 5} more could not be converted."] if len(failed) > 5 else [])
+    if failed and not job.results:
+        raise ToolError("\n".join(failed))
+    for text in failed:
+        job.note(text)
+
 
 def files_to_pdf(job):
-    files = []
+    files, failed, together = [], [], job.get("together", False)
     for path in job.files:
-        files += unzip(job, path) if ext(path) == "zip" else [(path, path)]
-    together = job.get("together", False) and len(files) > 1
+        try:
+            files += unzip(job, path) if ext(path) == "zip" else [(path, path)]
+        except ToolError as ex:
+            if together:
+                raise
+            failed.append(str(ex))
+    together = together and len(files) > 1
     out = pymupdf.open() if together else None
     for n, (path, source) in enumerate(files):
         job.progress(n / len(files), Path(path).name)
-        made = convert(job, path)
+        try:
+            made = convert(job, path)
+        except ToolError as ex:
+            if together:   # one PDF without a word about what isn't in it would be worse than none
+                raise
+            failed.append(str(ex))
+            continue
         if together:
-            out.insert_pdf(pymupdf.open(made))
+            try:
+                out.insert_pdf(open_pdf(made))
+            except NeedPassword:
+                raise ToolError(f"{Path(path).name} is locked with a password. Unlock it first.") from None
+            except (RuntimeError, ValueError):
+                raise ToolError(f"{Path(path).name} could not be read; it may be damaged.") from None
         else:
             target = job.out(source if source == path else Path(source).with_name(Path(path).name))
             job.write(target, Path(made).read_bytes())
     if together:
         job.save(out, job.out(files[0][1], " - combined"))
+    tell(job, failed)
 
 
 def unzip(job, path):
     """Files from a ZIP that can become PDFs, in natural order."""
+    try:
+        return _unzip(job, path)
+    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError):
+        raise ToolError(f"{path.name} could not be unpacked; it may be damaged.") from None
+
+
+def _unzip(job, path):
     found, total = [], 0
     folder = job.temp / f"zip{len(list(job.temp.iterdir()))}"
     with zipfile.ZipFile(path) as z:
-        names = [i for i in z.infolist() if not i.is_dir() and ext(i.filename) in ALL - {"zip"}
-                 and not Path(i.filename).name.startswith(".") and "__MACOSX" not in i.filename]
+        inside = [i for i in z.infolist() if not i.is_dir() and not Path(i.filename).name.startswith(".") and "__MACOSX" not in i.filename]
+        for i in inside:
+            if not i.flag_bits & 0x800:   # the Finder doesn't say that its names are in UTF-8
+                try:
+                    i.filename = i.filename.encode("cp437").decode()
+                except UnicodeError:
+                    pass
+        names = [i for i in inside if ext(i.filename) in ALL - {"zip"}]
         names.sort(key=lambda i: [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", i.filename.lower())])
         if not names:
             raise ToolError(f"{path.name} has no files in it that can become a PDF.")
+        if any(i.flag_bits & 1 for i in names):
+            raise ToolError(f"{path.name} is locked with a password. Unpack it first, then add the files.")
         if len(names) > 1000:
             raise ToolError(f"{path.name} has too many files in it.")
         for n, info in enumerate(names):
@@ -324,6 +374,10 @@ def unzip(job, path):
                         raise ToolError(f"{path.name} is damaged.")
                     dst.write(chunk)
             found.append((target, path))
+    other = [Path(i.filename).name for i in inside if i not in names]
+    if other:
+        job.note(f"Left out of {path.name}, because they can't become a PDF: {', '.join(other[:5])}"
+                 + (f" and {len(other) - 5} more" if len(other) > 5 else ""))
     return found
 
 

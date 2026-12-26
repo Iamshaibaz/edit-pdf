@@ -5,10 +5,12 @@ import json
 import os
 import socketserver
 import subprocess
+import sys
 import threading
 import unittest
 import urllib.request
 import zipfile
+from pathlib import Path
 from unittest import mock
 
 import pymupdf
@@ -181,6 +183,31 @@ hello
         doc = self.pdf("any-pdf", path, together=True)
         self.assertEqual([p.get_text().strip() for p in doc], ["evil", "two", "ten"])
         self.assertFalse((self.dir.parent / "evil.txt").exists())
+        self.assertIn("skip.exe", self.job.notes[0])
+        with zipfile.ZipFile(path, "w") as z:
+            z.write(self.report(encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="pw"), "locked.pdf")
+            z.writestr("a.txt", "a")
+        with self.assertRaisesRegex(ToolError, "locked.pdf is locked"):
+            self.run_tool("any-pdf", path, together=True)
+        path.write_bytes(path.read_bytes()[:200])
+        with self.assertRaisesRegex(ToolError, "bundle.zip could not be unpacked"):
+            self.run_tool("any-pdf", path)
+
+    def test_one_bad_file_does_not_stop_the_others(self):
+        files = [self.file("a.png", picture()), self.file("bad.jpg", "rubbish"), self.file("c.png", picture())]
+        self.assertEqual([p.name for p in self.run_tool("img-pdf", *files, together=False)], ["a.pdf", "c.pdf"])
+        self.assertEqual(self.job.notes, ["bad.jpg could not be read; it may be damaged."])
+        for tool in "img-pdf", "merge":   # one PDF is complete or isn't made
+            with self.assertRaisesRegex(ToolError, "bad.jpg"):
+                self.run_tool(tool, *files)
+        with self.assertRaisesRegex(ToolError, "bad.jpg"):
+            self.run_tool("img-pdf", files[1])
+        # What was made before an error is still told to the window.
+        request = {"tool": "rotate", "files": [str(self.report()), str(self.file("bad.pdf", "%PDF-1.4 rubbish"))], "options": {}, "folder": str(self.dir)}
+        said = subprocess.run([sys.executable, "-m", "core.worker"], input=json.dumps(request), capture_output=True, text=True,
+                              cwd=Path(to_pdf.__file__).parent.parent).stdout.splitlines()[-1]
+        self.assertTrue(json.loads(said)["error"])
+        self.assertEqual(len(json.loads(said)["results"]), 1)
 
     def test_ebook(self):
         book = self.run_tool("pdf-epub", self.report())[0]
