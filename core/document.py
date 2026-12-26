@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pymupdf
 
+from .system import copy_tags
+
 KEEP = pymupdf.PDF_ENCRYPT_KEEP
 MAX_STEPS, MAX_UNDO_BYTES = 50, 400_000_000
 
@@ -45,6 +47,7 @@ def write_file(path, data):
             os.fsync(f.fileno())
         if path.exists():
             mode = path.stat().st_mode & 0o777
+            copy_tags(path, temp)
         else:
             mask = os.umask(0)
             os.umask(mask)

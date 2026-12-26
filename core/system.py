@@ -1,7 +1,9 @@
 """Where Linux and macOS differ: how keys are called, and where programs and files are."""
+import ctypes
 import os
 import shutil
 import sys
+from contextlib import suppress
 from pathlib import Path
 
 MAC = sys.platform == "darwin"
@@ -33,6 +35,18 @@ def cache_folder():
     folder = base / "edit-pdf"
     folder.mkdir(parents=True, exist_ok=True)
     return folder
+
+
+def copy_tags(old, new):
+    """Give a file that takes the place of another what the system keeps with it, such as tags and notes."""
+    with suppress(OSError):   # a disk that can't keep them is no reason not to save
+        if MAC:
+            ctypes.CDLL(None).copyfile(os.fsencode(old), os.fsencode(new), None, 1 << 2)   # COPYFILE_XATTR
+            made = os.stat(old).st_birthtime
+            os.utime(new, (made, made))   # takes the day it was made back too, and the next line leaves that alone
+        else:
+            shutil.copystat(old, new)
+    os.utime(new)
 
 
 def keys(text):

@@ -1,4 +1,5 @@
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,6 +8,7 @@ import pymupdf
 
 from core import textedit
 from core.document import NeedPassword, PdfFile
+from core.system import MAC
 
 
 class Document(unittest.TestCase):
@@ -81,6 +83,25 @@ class Document(unittest.TestCase):
         for name in ("locked.pdf", "copy.pdf"):
             f.save(Path(self.dir.name) / name)
             self.assertEqual(f.path.read_bytes(), before)
+
+    def test_tags_survive_saving(self):
+        def tag(*change):
+            if MAC:
+                args = ["-w", "user.tag", change[0]] if change else ["-p", "user.tag"]
+                return subprocess.run(["xattr", *args, self.path], check=True, capture_output=True).stdout.strip()
+            return os.setxattr(self.path, "user.tag", change[0].encode()) if change else os.getxattr(self.path, "user.tag")
+        try:
+            tag("red")
+        except OSError:
+            self.skipTest("this disk keeps no tags")
+        os.utime(self.path, (1e9, 1e9))
+        f = PdfFile.open(self.path, "user")
+        f.begin()
+        f.save()
+        self.assertEqual(tag(), b"red")
+        self.assertGreater(self.path.stat().st_mtime, 1e9)
+        if MAC:
+            self.assertEqual(self.path.stat().st_birthtime, 1e9)
 
     def test_file_with_missing_pages_is_refused(self):
         doc = pymupdf.open()
