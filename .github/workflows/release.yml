@@ -38,6 +38,12 @@ jobs:
         run: |
           cd dist
           sha256sum -- *.dmg > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes ./*
+          notes="Install or update, on macOS and Linux:
+
+          \`\`\`sh
+          curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install.sh | bash
+          \`\`\`"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Blue Pencil ${GITHUB_REF_NAME#v}" \
+            --notes "$notes" --generate-notes ./*
         env:
           GH_TOKEN: ${{ github.token }}
