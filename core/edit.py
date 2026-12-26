@@ -296,7 +296,8 @@ def move_annot(page, xref, dx, dy):
     step = (pymupdf.Point(dx, dy) * m - pymupdf.Point(0, 0) * m) / draw.unit(page)
     for key in ("Rect", "L", "InkList", "CL"):   # those made of points have them besides the box
         kind, value = doc.xref_get_key(xref, key)
-        value = REF.sub(lambda r: doc.xref_object(int(r[1]), compressed=True), value)
+        for _ in range(2):   # a list can stand apart, and each stroke in it again
+            value = REF.sub(lambda r: doc.xref_object(int(r[1]), compressed=True), value)
         if kind in ("array", "xref"):
             doc.xref_set_key(xref, key, PAIR.sub(lambda p: f"{float(p[1]) + step.x:g} {float(p[2]) - step.y:g}", value))
     if doc.xref_get_key(xref, "AP/N")[0] == "null":

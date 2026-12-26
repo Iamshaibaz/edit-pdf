@@ -102,9 +102,15 @@ class EditPage(ToolCase):
         for a in (stamp, box):
             look = int(self.doc.xref_get_key(a.xref, "AP/N")[1].split()[0])
             self.doc.update_stream(look, self.doc.xref_stream(look) + b" 0 0 1 rg 5 5 60 9 re f")
+        ink = page.add_ink_annot([[(300, 600), (400, 640)]]).xref
+        stroke = self.doc.get_new_xref()
+        self.doc.update_object(stroke, self.doc.xref_get_key(ink, "InkList")[1][1:-1])
+        self.doc.xref_set_key(ink, "InkList", f"[{stroke} 0 R]")   # some programs keep each stroke apart
         before = self.save().get_pixmap(clip=(280, 380, 520, 560))
         for a in [a.xref for a in self.doc[0].annots()]:
             edit.move_annot(self.doc[0], a, 40, -25)
+        page = self.doc[0]
+        self.assertEqual([a.vertices for a in page.annots([pymupdf.PDF_ANNOT_INK])], [[[(340, 575), (440, 615)]]])
         self.assertLooksLike(before, self.save().get_pixmap(clip=(320, 355, 560, 535)), 0.3)
 
     def test_redact_removes_but_whiteout_covers(self):
