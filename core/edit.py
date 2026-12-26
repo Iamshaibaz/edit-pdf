@@ -187,7 +187,8 @@ def fill(page, xref, value, label=None):
                 other.field_value = False
                 other.update()
         field = next(w for w in page.widgets() if w.xref == xref)
-    field.field_value = value if label is None else label
+    shown = value if label is None else label
+    field.field_value = " " if shown == "" else shown   # PyMuPDF would leave the old answer when there is no new one
     field.update()
     parent = _refs(doc, xref, "Parent") if doc.xref_get_key(xref, "T")[0] == "null" else []
     if parent and field.field_type in (pymupdf.PDF_WIDGET_TYPE_CHECKBOX, pymupdf.PDF_WIDGET_TYPE_RADIOBUTTON):
@@ -199,7 +200,7 @@ def fill(page, xref, value, label=None):
             doc.xref_set_key(box, "V", "null")
             if box != xref:
                 doc.xref_set_key(box, "AS", name if doc.xref_get_key(box, "AP/N/" + state)[0] != "null" else "/Off")
-    elif label not in (None, value):
+    elif shown != value or value == "":
         doc.xref_set_key(*parent or [xref], "V", pymupdf.get_pdf_str(value))
 
 

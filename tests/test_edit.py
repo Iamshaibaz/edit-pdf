@@ -175,6 +175,10 @@ class EditPage(ToolCase):
         page = self.save()
         self.assertEqual(edit.widget_at(page, (310, 510)).field_value, "Asha")
         self.assertNotIn(edit.widget_at(page, (308, 568)).field_value, (False, "Off", ""))
+        edit.fill(page, edit.widget_at(page, (310, 510)).xref, "")
+        page = self.save()
+        self.assertEqual(edit.widget_at(page, (310, 510)).field_value, "")
+        self.assertNotIn("Asha", page.get_text())
 
     def test_boxes_that_share_a_field(self):
         doc = pymupdf.open()
