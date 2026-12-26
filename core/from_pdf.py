@@ -206,7 +206,7 @@ def to_powerpoint(job):
                 back.add_redact_annot(back.rect, fill=False)
                 back.apply_redactions(images=0, graphics=0, text=0)
             pix = back.get_pixmap(dpi=150)
-            if not pix.is_unicolor or pix.pixel(0, 0) != (255, 255, 255):
+            if pix.samples.count(255) < len(pix.samples):   # not all white; is_unicolor takes a second for each empty page
                 slide.shapes.add_picture(io.BytesIO(pix.tobytes("png")), 0, 0,
                                          Pt(page.rect.width * scale), Pt(page.rect.height * scale))
             for b in blocks:
