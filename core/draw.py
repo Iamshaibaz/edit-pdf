@@ -11,6 +11,21 @@ def measure(text, size, family="Sans", bold=False, italic=False):
     return max((font.text_length(line, size) for line in text.split("\n")), default=0)
 
 
+def unit(page):
+    """How many points one unit of the page is worth: 1, except on very large plans."""
+    kind, value = page.parent.xref_get_key(page.xref, "UserUnit")
+    return float(value) if kind in ("int", "float") else 1
+
+
+def for_writer(page, point):
+    """The point to give a TextWriter so that text lands on `point`.
+
+    On a cropped page PyMuPDF moves text by the height cut off at the top, where the height cut off
+    at the bottom is needed. It also counts in the page's own unit, sizes included."""
+    crop, u = page.cropbox, unit(page)
+    return pymupdf.Point(point) / u + (0, 2 * crop.y0 + u * crop.height - page.mediabox.height)
+
+
 def text_at(page, point, text, size=12, rgb=(0, 0, 0), family="Sans", bold=False, italic=False,
             opacity=1, angle=0, pivot=None, overlay=True):
     """Write lines of text whose first baseline starts at `point`."""
@@ -19,6 +34,7 @@ def text_at(page, point, text, size=12, rgb=(0, 0, 0), family="Sans", bold=False
     font, has = installed_font(FAMILIES.get(family, family), bold, italic, letters - LATIN)
     turn = (pymupdf.Point(pivot or point), pymupdf.Matrix(angle)) if angle else None
     if letters <= has and not COMPLEX.search(text):
+        point, turn, size = for_writer(page, point), turn and (for_writer(page, turn[0]), turn[1]), size / unit(page)
         writer = pymupdf.TextWriter(page.rect, opacity=opacity, color=rgb)
         for n, line in enumerate(text.split("\n")):
             if line.strip():

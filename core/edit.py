@@ -85,7 +85,7 @@ def add_note(page, point, text):
 def whiteout(page, rect):
     """Paint over an area. What is below stays in the file; redact() removes it."""
     upright(page)
-    page.draw_rect(pymupdf.Rect(rect), color=None, fill=(1, 1, 1))
+    page.draw_quad(pymupdf.Rect(rect).quad, color=None, fill=(1, 1, 1))   # draw_rect() ignores the page's unit
 
 
 def redact(page, rect, fill=(0, 0, 0)):

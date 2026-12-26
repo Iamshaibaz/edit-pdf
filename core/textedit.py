@@ -15,7 +15,9 @@ from statistics import median
 import pymupdf
 from fontTools.ttLib import TTFont
 
+from .draw import for_writer, unit
 from .fonts import COMPLEX, FAMILIES, installed_font, with_letter_table
+from .upright import settle
 
 # Keep "ABCDEF+" prefixes: they tell apart two cut-down copies of the same font.
 pymupdf.TOOLS.set_subset_fontnames(True)
@@ -411,6 +413,7 @@ def replace_line(snapshot, page_no, line, new, password=""):
     if not remove_letters(doc[page_no], line, start, stop):
         raise EditError("This text is built in an unusual way and can't be edited safely. "
                         "Nothing was changed.")
+    settle(doc[page_no])
     write_letters(doc[page_no], line, placed, fonts, scale)
     swapped = {fonts[st][0].name for _, st, *_ in placed if fonts[st] is not own[st.font]}
     return Result(doc, scale, sorted(swapped))
@@ -475,7 +478,7 @@ def remove_letters(page, line, start, stop):
 
 def write_letters(page, line, placed, fonts, scale):
     dx, dy = line.dir
-    o = line.origin
+    o, u = for_writer(page, line.origin), unit(page)
     turn = None if (dx, dy) == (1, 0) else (o, pymupdf.Matrix(dx, -dy, dy, dx, 0, 0))
     k = 0
     while k < len(placed):
@@ -484,8 +487,8 @@ def write_letters(page, line, placed, fonts, scale):
         drew = False
         while k < len(placed) and placed[k][1] == style:
             c, _, x, y = placed[k]
-            writer.append((o.x + x, o.y + y * scale), c, font=fonts[style][0],
-                          fontsize=style.size * scale)
+            writer.append((o.x + x / u, o.y + y * scale / u), c, font=fonts[style][0],
+                          fontsize=style.size * scale / u)
             drew, k = True, k + 1
         if drew:
             rgb = tuple((style.color >> s & 255) / 255 for s in (16, 8, 0))

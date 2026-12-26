@@ -21,7 +21,16 @@ def _numbers(found, count):
     return values if len(values) == count else None
 
 
+def settle(page):
+    """Cut a crop box that sticks out of the page down to the page, as every reader does."""
+    whole, crop = page.mediabox, page.cropbox
+    inside = crop & pymupdf.Rect(whole.x0, 0, whole.x1, whole.height)
+    if not inside.is_empty and max(abs(a - b) for a, b in zip(inside, crop)) > 0.01:
+        page.parent.xref_set_key(page.xref, "CropBox", f"[{_text((inside.x0, whole.y1 - inside.y1, inside.x1, whole.y1 - inside.y0))}]")
+
+
 def upright(page):
+    settle(page)
     turn, doc = page.rotation, page.parent
     if not turn:
         return page
