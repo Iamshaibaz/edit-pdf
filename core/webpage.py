@@ -21,6 +21,18 @@ FRAMES = (Info.ResourceTypeMainFrame, Info.ResourceTypeSubFrame)
 PATIENCE = 45000
 
 
+class Page(QWebEnginePage):
+    """Nobody is there to answer when a page asks something."""
+    def javaScriptAlert(self, *_):
+        pass
+
+    def javaScriptConfirm(self, *_):
+        return False
+
+    def javaScriptPrompt(self, *_):
+        return False, ""
+
+
 class Guard(QWebEngineUrlRequestInterceptor):
     """An HTML file may come from anybody. It gets its pictures, styles and inner pages, but can't read files or go online."""
 
@@ -48,7 +60,7 @@ def main(address, out, landscape):
     guard = Guard(address)
     if local:
         profile.setUrlRequestInterceptor(guard)
-    page = QWebEnginePage(profile)
+    page = Page(profile)
     view = QWebEngineView()   # without one a page is 0 pixels wide and hidden, and its charts stay empty
     view.setPage(page)
     view.resize(1000, 1200)

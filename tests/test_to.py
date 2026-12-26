@@ -214,10 +214,10 @@ hello
         self.assertIn("banana", "".join(p.get_text() for p in self.pdf("book-pdf", book)))
 
     def test_web_page(self):
-        page = self.file("page.html", "<title>My page</title><h1>Web words</h1><script>document.body.append('from script')</script>")
+        page = self.file("page.html", "<title>My page</title><h1>Web words</h1><script>alert('Hello'); document.body.append('from script ' + confirm('Sure?'))</script>")
         text = self.pdf("web-pdf", page)[0].get_text()
         self.assertIn("Web words", text)
-        self.assertIn("from script", text)
+        self.assertIn("from script false", text)   # and no question waits for somebody to answer
         with self.assertRaisesRegex(ToolError, "Check the address"):
             self.run_tool("web-pdf", address="http://127.0.0.1:9/none")
         with self.assertRaisesRegex(ToolError, "not an address is not a web address"):
