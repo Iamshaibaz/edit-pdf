@@ -1,8 +1,11 @@
 import http.server
 import json
+import os
+import socketserver
 import subprocess
 import threading
 import unittest
+import urllib.request
 import zipfile
 from unittest import mock
 
@@ -86,7 +89,7 @@ class ToPdf(ToolCase):
         text = self.pdf("web-pdf", page)[0].get_text()
         self.assertIn("Web words", text)
         self.assertIn("from script", text)
-        with self.assertRaises(ToolError):
+        with self.assertRaisesRegex(ToolError, "Check the address"):
             self.run_tool("web-pdf", address="http://127.0.0.1:9/none")
 
     def test_scan(self):
@@ -128,11 +131,17 @@ class FakeModel(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b"data: [DONE]\n\n")
 
 
+class Server(http.server.ThreadingHTTPServer):
+    def server_bind(self):   # without looking up its own name, which can take half a minute
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
+
+
 class Ai(ToolCase):
     def setUp(self):
         super().setUp()
         FakeModel.loaded, FakeModel.asked = True, []
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeModel)
+        self.server = Server(("127.0.0.1", 0), FakeModel)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
@@ -146,6 +155,11 @@ class Ai(ToolCase):
         pages = ["nothing here " * 900, "the invoice total is 42 " * 5, "more filler " * 900]
         ai.answer(pages, [], "What is the invoice total?", self.url)
         self.assertIn("total is 42", FakeModel.asked[-1]["messages"][0]["content"])
+
+    def test_never_goes_through_a_proxy(self):
+        urllib.request.install_opener(None)   # or it would remember that there was none
+        with mock.patch.dict(os.environ, http_proxy="http://127.0.0.1:9", no_proxy=""):
+            self.assertIn("about fruit", ai.summary(["about fruit"], self.url))
 
     def test_never_loads_a_model(self):
         FakeModel.loaded = False

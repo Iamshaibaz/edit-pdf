@@ -149,8 +149,8 @@ def web_pdf(job, address, landscape=False):
     done = subprocess.run([sys.executable, "-m", "core.webpage", address, str(out), "landscape" if landscape else ""],
                           cwd=Path(__file__).parent.parent, capture_output=True, text=True, timeout=120)
     if done.returncode or not out.exists():
-        raise ToolError(done.stderr.strip().split("\n")[-1] if done.returncode == 3 else
-                        f"The page {address} could not be loaded.")
+        raise ToolError(f"The page {address} could not be loaded."
+                        + (" Check the address and your internet." if done.returncode == 3 else ""))
     return out
 
 

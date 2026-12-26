@@ -15,6 +15,7 @@ from .draw import upright
 from .job import ToolError
 
 DEFAULT = "http://localhost:1234"
+_open = urllib.request.build_opener(urllib.request.ProxyHandler({})).open   # a proxy would read the PDF's text
 LANGUAGES = ["English", "Hindi", "Telugu", "Tamil", "Kannada", "Malayalam", "Marathi", "Bengali", "Urdu", "Arabic",
              "Spanish", "French", "German", "Italian", "Portuguese", "Russian", "Chinese", "Japanese", "Korean"]
 
@@ -24,7 +25,7 @@ class NoModel(ToolError):
 
 
 def _get(url):
-    with urllib.request.urlopen(url, timeout=4) as r:
+    with _open(url, timeout=4) as r:
         return json.load(r)
 
 
@@ -50,7 +51,7 @@ def ask(messages, server=DEFAULT, model=None, on_text=None, stop=lambda: False, 
     request = urllib.request.Request(server + "/v1/chat/completions", body, {"Content-Type": "application/json"})
     text = ""
     try:
-        with urllib.request.urlopen(request, timeout=300) as r:
+        with _open(request, timeout=300) as r:
             for line in r:
                 if stop():
                     break

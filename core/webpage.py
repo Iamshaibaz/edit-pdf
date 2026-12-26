@@ -6,6 +6,7 @@ from PySide6.QtCore import QMarginsF, QTimer, QUrl
 from PySide6.QtGui import QPageLayout, QPageSize
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
 from PySide6.QtWidgets import QApplication
+from shiboken6 import delete
 
 
 def main(address, out, landscape):
@@ -18,7 +19,6 @@ def main(address, out, landscape):
 
     def loaded(ok):
         if not ok:
-            print(f"The page {address} could not be loaded. Check the address and your internet.", file=sys.stderr)
             app.exit(3)
             return
         # Let late pictures and scripts settle first.
@@ -29,8 +29,7 @@ def main(address, out, landscape):
     QTimer.singleShot(90000, lambda: app.exit(5))
     page.load(QUrl(address))
     code = app.exec()
-    page.deleteLater()
-    app.processEvents()
+    delete(page)   # has to go before its profile
     return code
 
 
