@@ -18,13 +18,13 @@ curl -fsSL https://raw.githubusercontent.com/Iamshaibaz/edit-pdf/main/install.sh
 ```
 
 - **macOS** 14 (Sonoma) or newer, on Apple silicon or Intel. No password needed.
-- **Linux**: Debian 13, Ubuntu 24.04 and newer, Fedora, openSUSE, Arch and their relatives, on 64-bit Intel, AMD or ARM.
+- **Linux**: Debian 13, Ubuntu 24.04 and newer, Fedora, openSUSE, Arch and their relatives, on 64-bit Intel, AMD or ARM. If `curl` is missing, put `wget -qO-` in place of `curl -fsSL`.
 
 The command brings everything along, so there is nothing else to install: Python, text recognition in 21 languages and, if it's missing, LibreOffice, which reads Word, Excel and PowerPoint files.
 
 - Leave out LibreOffice, and on Linux the other packages from your distribution: put `bash -s -- --no-deps` in place of `bash`.
 - Remove Blue Pencil: put `bash -s -- --uninstall` in place of `bash`. Your settings and saved signatures stay.
-- Without a terminal, on a Mac: get the disk image for [Apple silicon](https://github.com/Iamshaibaz/edit-pdf/releases/latest/download/Blue-Pencil-Apple-silicon.dmg) or [Intel](https://github.com/Iamshaibaz/edit-pdf/releases/latest/download/Blue-Pencil-Intel.dmg). macOS asks once about an app from a browser: allow it under System Settings › Privacy & Security › **Open Anyway**.
+- Without a terminal, on a Mac: get the disk image for [Apple silicon](https://github.com/Iamshaibaz/edit-pdf/releases/latest/download/Blue-Pencil-Apple-silicon.dmg) or [Intel](https://github.com/Iamshaibaz/edit-pdf/releases/latest/download/Blue-Pencil-Intel.dmg). macOS asks once about an app from a browser: allow it under System Settings › Privacy & Security › **Open Anyway**. For Office files, also get [LibreOffice](https://www.libreoffice.org).
 
 ## What it does
 
@@ -57,7 +57,7 @@ Find, undo, save and zoom have the usual keys, with ⌘ on a Mac and Ctrl on Lin
 | For | Tools |
 | --- | --- |
 | **Organize** | merge, split, reorder, remove, extract and rotate pages, scan paper, start with an empty page |
-| **Optimize** | compress, recognize text in scans (OCR), repair, make gray, flatten, resize pages |
+| **Optimize** | compress, recognize text in scans (OCR), repair, make grey, flatten, resize pages |
 | **To PDF** | pictures (also HEIC and SVG), Word, PowerPoint, Excel, web pages, e-books, text, Markdown, e-mail, ZIP and more |
 | **From PDF** | Word, ODT, RTF, PowerPoint, Excel, CSV, pictures, text, Markdown, web page, EPUB, PDF/A, or just the pictures inside |
 | **Edit** | watermark, page numbers, header and footer, crop, forms, title and author |

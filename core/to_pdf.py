@@ -44,7 +44,8 @@ def office(job, path, kind="pdf"):
     out = Path(tempfile.mkdtemp(dir=job.temp))
     soffice, profile = libreoffice(), cache_folder() / "libreoffice"   # its own, so an open LibreOffice isn't disturbed
     if not soffice:
-        raise ToolError("Converting this kind of file needs LibreOffice, which isn't installed.")
+        raise ToolError("Converting this kind of file needs LibreOffice, which isn't installed. "
+                        "Get it from libreoffice.org, or run the install command again.")
     try:
         # One at a time: two LibreOffices can't share a profile.
         with open(profile.with_name("libreoffice.lock"), "w") as lock:
