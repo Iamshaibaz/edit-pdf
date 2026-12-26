@@ -191,6 +191,12 @@ class FromPdf(ToolCase):
             for spot in ((0.2, 0.2), (0.8, 0.2), (0.2, 0.8), (0.8, 0.8)):
                 x, y = round(got.width * spot[0]), round(got.height * spot[1])
                 self.assertLess(max(abs(a - b) for a, b in zip(got.getpixel((x, y)), want.getpixel((x, y)))), 60, (i.box, spot))
+        p = doc.new_page()   # the border of a certificate
+        p.draw_rect((40, 40, 555, 800))
+        for spot in ((40, 40), (555, 40), (40, 800), (555, 800)):
+            p.draw_circle(spot, 15, fill=(0.7, 0.5, 0))
+        p.insert_text((150, 300), "Certificate")
+        self.assertEqual([type(i) for i in read_page(p)], [Para])
 
     def test_scan_that_only_stores_its_ink(self):
         from core.flow import Picture, read_page
