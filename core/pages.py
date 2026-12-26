@@ -467,7 +467,8 @@ def redact(job):
             doc.xref_set_key(page.xref, "CropBox", f"[{' '.join(f'{v:.5f}' for v in page.mediabox)}]")
             found = [q for w in words for q in page.search_for(w, quads=True)]
             edit.drop_fields(page, lambda f: any((q.ul + q.lr) / 2 in f.rect for q in found))
-            hits += len(found) + edit.drop_fields(page, lambda f: any_word.search(str(f.field_value or "")))
+            ticks = (pymupdf.PDF_WIDGET_TYPE_CHECKBOX, pymupdf.PDF_WIDGET_TYPE_RADIOBUTTON)   # "Yes" and "Off" are no answers in words
+            hits += len(found) + edit.drop_fields(page, lambda f: f.field_type not in ticks and any_word.search(str(f.field_value or "")))
             for link in page.get_links():
                 if any_word.search(link.get("uri") or ""):
                     page.delete_link(link)

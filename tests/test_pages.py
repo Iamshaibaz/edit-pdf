@@ -270,6 +270,15 @@ class Security(ToolCase):
         everything = b"".join(doc.xref_object(x).encode() + (doc.xref_stream(x) or b"") for x in range(1, doc.xref_length()))
         self.assertNotIn(b"banana", everything.lower())
 
+    def test_redact_leaves_tick_boxes(self):
+        doc = pymupdf.open(self.report(pages=1))
+        for n in (0, 1):
+            edit.add_field(doc[0], "check", (300, 500 + 40 * n, 316, 516 + 40 * n))
+        edit.fill(doc[0], next(doc[0].widgets()).xref, True)
+        doc.save(self.dir / "ticks.pdf")
+        doc = self.pdf("redact", self.dir / "ticks.pdf", words="banana\nyes\noff")   # as an empty and a ticked box say
+        self.assertEqual([edit.ticked(doc, w.xref) for w in doc[0].widgets()], [True, False])
+
     def test_clean(self):
         results = self.run_tool("clean", self.report())
         self.assertNotIn(b"Private", results[0].read_bytes())
