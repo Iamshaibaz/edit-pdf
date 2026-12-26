@@ -61,6 +61,7 @@ jobs:
       - run: packaging/check-install.sh dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
+        continue-on-error: true   # only a picture to look at, so a hiccup at GitHub's storage doesn't matter
         with:
           name: Screen of the Mac with Intel
           path: dist/*.png
@@ -84,6 +85,7 @@ jobs:
       - run: packaging/check-install.sh dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
+        continue-on-error: true
         with:
           name: Screen of the Mac with Apple silicon
           path: dist/*.png
