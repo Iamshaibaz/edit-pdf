@@ -134,6 +134,16 @@ class Document(unittest.TestCase):
         f.save()
         self.assertEqual(len(PdfFile.open(self.path).doc), 2)
 
+    def test_copy_of_a_damaged_file_is_sound(self):
+        doc = pymupdf.open()
+        doc.new_page()
+        self.path.write_bytes(doc.tobytes()[:-60])
+        f = PdfFile.open(self.path)
+        f.begin()
+        f.undo()
+        f.save(Path(self.dir.name) / "copy.pdf")
+        self.assertFalse(pymupdf.open(f.path).is_repaired)
+
 
 if __name__ == "__main__":
     unittest.main()

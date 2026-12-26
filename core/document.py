@@ -63,6 +63,7 @@ class PdfFile:
     def __init__(self, doc, path=None, password="", data=None):
         self.doc, self.path, self.password = doc, path, password
         self._data = data   # what the file held when it was opened or saved here
+        self._repaired = doc.is_repaired   # undo gives another document, which no longer knows
         self._undo, self._redo = [], []   # (bytes, state number, page)
         self._state = self._next = 0
         self._saved = 0 if path else None
@@ -148,7 +149,7 @@ class PdfFile:
     def save(self, path=None):
         path = Path(path or self.path)
         # Without changes a copy is the same to the last byte, or a digital signature would break.
-        same = self._data and not self.dirty and not self.doc.is_repaired
+        same = self._data and not self.dirty and not self._repaired
         data = self._data if same else self.doc.tobytes(garbage=3, deflate=True, encryption=KEEP)
         write_file(path, data)
         self.path, self._saved, self._data = path, self._state, data

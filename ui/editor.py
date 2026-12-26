@@ -370,10 +370,11 @@ class Editor(QWidget):
         path = self.file.path
         if not path:
             return self.save_as()
-        if not self.file.dirty and os.path.exists(path):
+        replaced = self.file.replaced
+        if not self.file.dirty and not replaced and os.path.exists(path):
             self.said.emit("Nothing to save", "check")
             return True
-        if self.file.replaced and not sure(self, f"{path.name} was changed by another program since you opened it. Replace that version with yours?"):
+        if replaced and not sure(self, f"{path.name} was changed by another program since you opened it. Replace that version with yours?"):
             return False
         return self.save_to(path)
 

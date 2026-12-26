@@ -401,7 +401,7 @@ class Ui(ToolCase):
         g = self.e.grid
         self.thumb(7)
         self.settle()
-        self.assertEqual(g.pages(), [7])
+        self.assertEqual(g.chosen, {7})
         self.c.go_to(3)
         self.settle()
         self.e.delete_pages()
@@ -523,6 +523,11 @@ class Ui(ToolCase):
         self.e.rotate(90)
         self.assertTrue(self.e.save())
         self.assertEqual((len(self.asked), len(pymupdf.open(self.path)), pymupdf.open(self.path)[0].rotation), (1, 3, 180))
+        self.thumb(0)
+        with mock.patch.object(QFileDialog, "getSaveFileName", lambda *a: (str(self.path), "")):
+            self.e.extract()   # one page takes the place of the open file
+        self.assertTrue(self.e.save())
+        self.assertEqual((len(self.asked), len(pymupdf.open(self.path))), (2, 3))
 
     def test_signed_file(self):
         self.open()
@@ -628,6 +633,10 @@ class Ui(ToolCase):
         self.assertNotIn(str(path), Window().recent_there())
         self.w.open_path(path)
         self.assertIn("not there", self.w.toast.text.text())
+        path.parent.chmod(0o700)
+        path.chmod(0)
+        self.w.open_path(path)
+        self.assertIn("Permission denied", self.w.toast.text.text())
 
     def test_names_from_the_command_line(self):
         self.report("a.pdf")
