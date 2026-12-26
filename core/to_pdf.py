@@ -416,10 +416,17 @@ def scan(job):
     for n in range(pages):
         job.progress(n / pages, f"Scanning page {n + 1} of {pages}")
         image = job.temp / f"scan{n}.png"
-        done = subprocess.run([program("scanimage"), "-d", job["device"], "--format=png", "--mode", job["mode"],
-                               "--resolution", str(job["dpi"]), "-o", str(image)], capture_output=True, text=True, timeout=600)
-        if done.returncode or not image.exists() or not image.stat().st_size:
-            raise ToolError("The scanner did not answer: " + (done.stderr.strip().split("\n")[-1] or "unknown problem"))
+        try:
+            done = subprocess.run([program("scanimage"), "-d", job["device"], "--format=png", "--mode", job["mode"],
+                                   "--resolution", str(job["dpi"]), "-o", str(image)], capture_output=True, text=True, timeout=600)
+            why = done.stderr.strip().split("\n")[-1] or "unknown problem"
+        except subprocess.TimeoutExpired:
+            done, why = None, "it took too long"
+        if not done or done.returncode or not image.exists() or not image.stat().st_size:
+            if not n:
+                raise ToolError("The scanner did not answer: " + why)
+            job.note(f"The scanner stopped, so only {n} of {pages} pages are here: {why}")
+            break
         im = load_image(image).convert("L" if job["mode"] != "Color" else "RGB")
         data = io.BytesIO()
         im.save(data, "JPEG", quality=85)
@@ -427,10 +434,15 @@ def scan(job):
         out.new_page(width=w, height=h).insert_image((0, 0, w, h), stream=data.getvalue())
     if job.get("ocr"):
         from .pages import ocr_languages, ocr_page
-        for page in out if job["language"] in ocr_languages() else ():
-            job.progress(0.95, "Reading the text")
-            ocr_page(page, job["language"])
-    home = job.folder or Path.home() / "Documents"
+        try:
+            if job["language"] not in ocr_languages():
+                raise ToolError("Text recognition needs language files, and running the install command again brings them.")
+            for page in out:
+                job.progress(0.95, "Reading the text")
+                ocr_page(page, job["language"])
+        except Exception as ex:   # the scan itself is fine
+            job.note(f"The text can't be searched. {ex if isinstance(ex, ToolError) else 'Reading it failed.'}")
+    home = job.folder or user_folder("Documents")
     job.save(out, job.out(home / f"Scan {datetime.datetime.now():%Y-%m-%d %H.%M}.pdf"))
 
 

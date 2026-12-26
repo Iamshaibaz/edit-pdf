@@ -261,6 +261,13 @@ hello
         with self.assertRaises(ToolError):
             self.run_tool("scan")
 
+        def jam(cmd, **_):   # after two pages
+            return subprocess.CompletedProcess(cmd, 7, "", "paper jam") if "scan2" in cmd[-1] else scanner(cmd)
+        with mock.patch.object(to_pdf.subprocess, "run", jam), mock.patch("core.pages.ocr_languages", return_value=[]):
+            self.assertEqual(len(self.pdf("scan", device="test:0", count=4, dpi="150")), 2)
+        self.assertIn("only 2 of 4 pages are here: paper jam", self.job.notes[0])
+        self.assertIn("language files", self.job.notes[1])
+
 
 class FakeModel(http.server.BaseHTTPRequestHandler):
     loaded, asked = True, []
