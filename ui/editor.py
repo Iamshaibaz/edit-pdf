@@ -661,7 +661,10 @@ class Editor(QWidget):
             else:
                 from core.to_pdf import add_image
                 other = pymupdf.open()
-                add_image(other, path, {"size": "A4"})
+                try:
+                    add_image(other, path, {"size": "A4"})
+                except OSError:   # its own words are about something in memory
+                    raise ValueError(f"{Path(path).name} could not be read; it may be damaged.") from None
             hidden = layers.mark(other)
             doc.insert_pdf(other, start_at=after + 1)
             if hidden:

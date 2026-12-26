@@ -383,6 +383,10 @@ class Ui(ToolCase):
         g.choose([5])
         self.e.insert_from(str(photo))
         self.assertEqual(len(self.doc()), 7)
+        photo.write_bytes(b"no picture")
+        self.e.insert_from(str(photo))
+        self.assertIn("p.jpg could not be read", self.w.toast.text.text())
+        self.assertEqual(len(self.doc()), 7)
         with mock.patch.object(QFileDialog, "getSaveFileName", lambda *a: (str(self.dir / "some.pdf"), "")):
             g.choose([0, 3])
             self.e.extract()
