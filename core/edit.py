@@ -250,11 +250,12 @@ def fill(page, xref, value, label=None):
     parent = refs(doc, xref, "Parent") if doc.xref_get_key(xref, "T")[0] == "null" else []
     boxes = refs(doc, parent[0], "Kids") if parent else []
     if field.field_type not in (pymupdf.PDF_WIDGET_TYPE_CHECKBOX, pymupdf.PDF_WIDGET_TYPE_RADIOBUTTON):
-        for sheet in doc if len(boxes) > 1 else ():   # such as a name that every page repeats
-            for other in sheet.widgets():
-                if other.xref in boxes and other.xref != xref:
-                    other.field_value = field.field_value
-                    other.update()
+        for n in range(len(doc)) if len(boxes) > 1 else ():   # such as a name that every page repeats
+            for box in {*boxes} & {*refs(doc, doc.page_xref(n), "Annots")} - {xref}:
+                sheet = doc[n]
+                other = sheet.load_widget(box)
+                other.field_value = field.field_value
+                other.update()
     elif parent:
         state = doc.xref_get_key(xref, "AS")[1][1:]
         name = "/" + quote(state, safe="").replace("%", "#")   # how a PDF writes spaces and other letters in a name
