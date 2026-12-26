@@ -184,7 +184,8 @@ packages() {  # LibreOffice, Ghostscript, scanning and fonts, then what Qt needs
         libxcb-sync1 libxcb-xfixes0 libxcb-xkb1 libxcomposite1 libxdamage1 libxfixes3 libxkbcommon-x11-0 libxkbfile1 libxrandr2 \
         libxtst6 "${needs[@]}" ;;
     *" fedora "*|*" rhel "*|*" centos "*)
-      as_root dnf install -y -q --setopt=strict=0 $office ghostscript sane-backends fontconfig liberation-fonts google-carlito-fonts \
+      as_root dnf install -y -q --setopt=strict=0 --setopt=install_weak_deps=False $office ghostscript sane-backends \
+        sane-backends-drivers-scanners fontconfig liberation-fonts google-carlito-fonts \
         google-crosextra-caladea-fonts "${needs[@]}" ;;
     *" arch "*|*" archlinux "*)
       as_root pacman -S --needed --noconfirm libreoffice-fresh ghostscript sane fontconfig ttf-liberation ttf-carlito ttf-caladea \
