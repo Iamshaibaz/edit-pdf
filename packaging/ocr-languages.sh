@@ -7,6 +7,7 @@ FROM=https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/8741641865735
 mkdir -p "$FOLDER"
 for language; do
     [ -s "$FOLDER/$language.traineddata" ] && continue
-    curl -fsSL --retry 3 -o "$FOLDER/.$language" "$FROM/$language.traineddata"
+    if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 3 -o "$FOLDER/.$language" "$FROM/$language.traineddata"
+    else wget -q -O "$FOLDER/.$language" "$FROM/$language.traineddata"; fi && [ -s "$FOLDER/.$language" ] || exit 1
     mv "$FOLDER/.$language" "$FOLDER/$language.traineddata"
 done
