@@ -146,7 +146,7 @@ TOOLS = (
           *(Opt(k, "number", f"{k.capitalize()} (mm)", 10, (0, 500), when=("mode", "margins")) for k in ("left", "top", "right", "bottom")), PAGES),
          button="Crop", also="trim"),
     Tool("metadata", "Edit details", "Change title, author and keywords", EDIT, "tag", pages.metadata,
-         tuple(Opt(k, "text", k.capitalize()) for k in ("title", "author", "subject", "keywords")), button="Save details", also="metadata"),
+         tuple(Opt(k, "text", k.capitalize(), hint="Leave empty to keep; a space clears it") for k in ("title", "author", "subject", "keywords")), button="Save details", also="metadata"),
 
     Tool("protect", "Protect PDF", "Lock with a password and strong encryption", SECURE, "lock", pages.protect,
          (Opt("password", "password", "Password to open"), Opt("again", "password", "Password again"),

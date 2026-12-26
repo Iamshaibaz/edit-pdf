@@ -489,7 +489,8 @@ def metadata(job):
     for path, doc in job.each_pdf():
         meta = {k: v for k, v in doc.metadata.items() if k not in ("format", "encryption")}
         for key in ("title", "author", "subject", "keywords"):
-            meta[key] = job[key].strip()
+            if job[key]:
+                meta[key] = job[key].strip()
         doc.set_metadata(meta)
         doc.del_xml_metadata()   # a second copy that would still hold the old values
         job.save(doc, job.out(path, " - details"))

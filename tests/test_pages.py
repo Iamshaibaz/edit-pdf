@@ -303,6 +303,8 @@ class Edit(ToolCase):
     def test_details(self):
         doc = self.pdf("metadata", self.report(), title="New title", author="Me")
         self.assertEqual((doc.metadata["title"], doc.metadata["author"]), ("New title", "Me"))
+        doc = self.pdf("metadata", self.job.results[0], subject="Plans", author=" ")
+        self.assertEqual([doc.metadata[k] for k in ("title", "author", "subject")], ["New title", "", "Plans"])
 
 
 class Security(ToolCase):
