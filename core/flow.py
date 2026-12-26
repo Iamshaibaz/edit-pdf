@@ -278,13 +278,17 @@ def _as_shown(b):
     a, down, right, d = b["transform"][:4]
     lying = abs(down) > abs(a)
     across, down = (right, down) if lying else (a, d)
-    if not (lying or across < 0 or down < 0 or b.get("mask")):
+    stencil = not b["colorspace"] and b["bpc"] == 1   # many scans only say where the ink is
+    if not (lying or across < 0 or down < 0 or b.get("mask") or stencil):
         return b["image"], b["ext"]
     try:
         pix = pymupdf.Pixmap(b["image"])
         if pix.colorspace and pix.colorspace.n > 3:
             pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
-        im = Image.open(io.BytesIO(pix.tobytes("png")))
+        mode = {1: "L", 3: "RGB"}.get(pix.n)   # a PNG of a whole scan takes a second
+        im = Image.frombytes(mode, (pix.width, pix.height), pix.samples) if mode else Image.open(io.BytesIO(pix.tobytes("png")))
+        if stencil:
+            im = Image.merge("LA", (Image.new("L", im.size), im.convert("L")))
         if b.get("mask"):
             mask = Image.open(io.BytesIO(pymupdf.Pixmap(b["mask"]).tobytes("png"))).convert("L")
             im = im.convert("RGB").resize(max(im.size, mask.size))

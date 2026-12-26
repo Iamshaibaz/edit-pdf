@@ -170,6 +170,17 @@ class FromPdf(ToolCase):
                 x, y = round(got.width * spot[0]), round(got.height * spot[1])
                 self.assertLess(max(abs(a - b) for a, b in zip(got.getpixel((x, y)), want.getpixel((x, y)))), 60, (i.box, spot))
 
+    def test_scan_that_only_stores_its_ink(self):
+        from core.flow import Picture, read_page
+        doc = pymupdf.open()
+        p = doc.new_page()
+        p.insert_image((100, 100, 200, 200), stream=picture())
+        doc.update_object(p.get_images()[0][0], "<</Type/XObject/Subtype/Image/Width 8/Height 8/BitsPerComponent 1/ImageMask true>>")
+        doc.update_stream(p.get_images()[0][0], b"\0" * 4 + b"\xff" * 4)   # ink in the upper half
+        scan = next(i for i in read_page(pymupdf.open("pdf", doc.tobytes())[0]) if isinstance(i, Picture))
+        im = Image.open(io.BytesIO(scan.data)).convert("RGBA")
+        self.assertEqual((im.getpixel((4, 1)), im.getpixel((4, 6))[3]), ((0, 0, 0, 255), 0))
+
     def test_photos_without_the_usual_start(self):
         import docx
         photo = picture("JPEG")
