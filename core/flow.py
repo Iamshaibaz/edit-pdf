@@ -22,6 +22,8 @@ NUMBER = re.compile(r"[$\u20ac\u00a3]?\d+(?:[-.,:/\u066b\u066c]\d+)*[%\u066a\u20
 MIXED = re.compile(f"[{RIGHT}\u0660-\u0669]")   # MuPDF gives numbers with these digits backwards
 UNSORTED = re.compile("[\u0300-\u036f\u0590-\u1cff\ufb1d-\ufdff\ufe70-\ufefc]")   # letters that don't simply follow one another
 
+SIGNS = "Dingbats"   # the font for ticks in forms
+
 
 @dataclass
 class Run:
@@ -107,6 +109,10 @@ def read_blocks(page, more=0):
         for s in line["spans"]:
             for c in s["chars"]:   # half a letter can't be written to a file
                 c["c"] = "\ufffd" if "\ud800" <= c["c"] <= "\udfff" else c["c"]
+            if SIGNS in s["font"]:   # it calls a tick "4", and Unicode has the same signs in the same order
+                for c in s["chars"]:
+                    c["c"] = chr(ord(c["c"]) + 0x26e0) if "!" <= c["c"] <= "~" else c["c"]
+                s["font"] = ""   # which knows them by the old names only
             s["text"] = "".join(c["c"] for c in s["chars"])
     texts = [b for b in blocks if b["type"] == 0]
     whole = _words(texts)
@@ -186,7 +192,8 @@ def _rows(pieces):
     rows = []
     for piece in sorted(pieces, key=lambda p: p[0].y1):
         box, above = piece[0], rows[-1][0][0] if rows else None
-        if rows and box.y1 - above.y1 < 0.35 * min(box.height, above.height):
+        # On the same line, or level with it, such as a large answer beside a small question.
+        if rows and min(box.y1 - above.y1, abs(box.y0 + box.y1 - above.y0 - above.y1) / 2) < 0.35 * min(box.height, above.height):
             rows[-1].append(piece)
         else:
             rows.append([piece])
@@ -450,7 +457,7 @@ def plain_text(page):
     texts = [{"bbox": b[:4], "lines": b[4].splitlines()} for b in page.get_text("blocks", flags=flags)]
     # sort=True would straighten a turned page in the open document, turn Urdu around and drop the vowel signs of Hindi.
     plain = not page.rotation and not UNSORTED.search("".join(line for b in texts for line in b["lines"]))
-    if plain and not _columns(texts, width, sure=True):   # reading single letters takes much longer
+    if plain and not _columns(texts, width, sure=True) and not _odd(page, texts):   # reading single letters takes much longer
         return page.get_text(sort=True)
     texts = read_blocks(page, pymupdf.TEXT_CID_FOR_UNKNOWN_UNICODE)
     parts = [("", texts)]
@@ -458,6 +465,17 @@ def plain_text(page):
         column = _by_column([b["bbox"] for b in texts], width, _from_right(_words(texts)))
         parts = groupby(sorted(texts, key=lambda b: column(b["bbox"])), lambda b: column(b["bbox"])[:2])
     return "\n\n".join(_printed([line for b in blocks for line in b["lines"]]) for _, blocks in parts)
+
+
+def _odd(page, texts):
+    """Has ticks, or mostly lines that run up or down, whose words sorting would strew over the page."""
+    if page.first_widget or any(SIGNS in f[3] for f in page.get_fonts()):
+        return True
+    tall = sum(len("".join(b["lines"])) for b in texts if b["bbox"][3] - b["bbox"][1] > b["bbox"][2] - b["bbox"][0])
+    if tall <= sum(len("".join(b["lines"])) for b in texts) / 2:
+        return False
+    lines = [line for b in page.get_text("dict", flags=0)["blocks"] for line in b["lines"]]
+    return sum(abs(line["dir"][1]) > 0.7 for line in lines) > len(lines) / 2
 
 
 def _printed(lines):
@@ -494,7 +512,9 @@ def table_rows(page):
     if tables:
         return [t.rows for t in tables]
     lines, whole, spans = {}, _words(blocks), [s for b in blocks for line in b["lines"] for s in line["spans"]]
+    ticks = {tuple(map(round, s["bbox"])): s["text"] for s in spans if not s["font"]}
     for x0, y0, x1, y1, word, *_ in sorted(page.get_text("words"), key=lambda w: (w[3], w[0])):
+        word = ticks.get(tuple(map(round, (x0, y0, x1, y1))), word)
         key = next((k for k in lines if abs(k - y1) < 0.4 * (y1 - y0)), y1)
         lines.setdefault(key, []).append((x0, x1, word, y1 - y0))
     cells = []

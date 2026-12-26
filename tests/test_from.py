@@ -163,6 +163,24 @@ class FromPdf(ToolCase):
         for made in self.convert(doc, "pdf-text", "pdf-md"):
             self.assertEqual(re.findall(r"\[(\d)", made.read_text().replace("\\", "")), list("01234567"), made)
 
+    def test_text_of_pages_on_their_side(self):
+        doc, words = pymupdf.open(), "tea and sugar are on the table in the kitchen of the old house. " * 6
+        doc.new_page().insert_textbox((60, 60, 160, 700), words, rotate=90)
+        doc.new_page().insert_textbox((60, 60, 535, 200), words)
+        doc[1].set_rotation(90)
+        text = next(self.convert(doc, "pdf-text")).read_text()
+        self.assertEqual(" ".join(text.split()), " ".join((words * 2).split()))
+
+    def test_ticks(self):
+        doc = pymupdf.open()
+        p = doc.new_page()
+        p.insert_text((60, 112), "I agree")
+        box = pymupdf.Widget()
+        box.field_type, box.field_name, box.rect, box.field_value = pymupdf.PDF_WIDGET_TYPE_CHECKBOX, "agree", pymupdf.Rect(150, 100, 166, 116), True
+        p.add_widget(box)
+        text, table = (path.read_text("utf-8-sig") for path in self.convert(doc, "pdf-text", "pdf-csv"))
+        self.assertEqual((text.split(), table.split("\n")[0]), (["I", "agree", "\u2713"], "I agree,\u2713"))
+
     def test_pictures_look_as_on_the_page(self):
         from core.flow import Para, Picture, read_page
         im = Image.new("RGBA", (120, 60), (0, 0, 255, 0))
