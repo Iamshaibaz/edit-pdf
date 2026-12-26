@@ -166,10 +166,12 @@ class FromPdf(ToolCase):
     def test_text_of_pages_on_their_side(self):
         doc, words = pymupdf.open(), "tea and sugar are on the table in the kitchen of the old house. " * 6
         doc.new_page().insert_textbox((60, 60, 160, 700), words, rotate=90)
-        doc.new_page().insert_textbox((60, 60, 535, 200), words)
-        doc[1].set_rotation(90)
+        for turn in (90, 180):
+            page = doc.new_page()
+            page.insert_textbox((60, 60, 535, 200), words)
+            page.set_rotation(turn)
         text = next(self.convert(doc, "pdf-text")).read_text()
-        self.assertEqual(" ".join(text.split()), " ".join((words * 2).split()))
+        self.assertEqual(" ".join(text.split()), " ".join((words * 3).split()))
 
     def test_ticks(self):
         doc = pymupdf.open()
@@ -180,6 +182,9 @@ class FromPdf(ToolCase):
         p.add_widget(box)
         text, table = (path.read_text("utf-8-sig") for path in self.convert(doc, "pdf-text", "pdf-csv"))
         self.assertEqual((text.split(), table.split("\n")[0]), (["I", "agree", "\u2713"], "I agree,\u2713"))
+        doc = pymupdf.open()   # the dot of a chosen button must not turn into a cross
+        doc.new_page().insert_text((60, 112), "l 8", fontname="zadb")
+        self.assertEqual([path.read_text("utf-8-sig").strip() for path in self.convert(doc, "pdf-text", "pdf-csv")], ["\u25cf \u2718"] * 2)
 
     def test_answers_and_text_on_the_right(self):
         import docx

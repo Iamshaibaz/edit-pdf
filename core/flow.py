@@ -22,7 +22,9 @@ NUMBER = re.compile(r"[$\u20ac\u00a3]?\d+(?:[-.,:/\u066b\u066c]\d+)*[%\u066a\u20
 MIXED = re.compile(f"[{RIGHT}\u0660-\u0669]")   # MuPDF gives numbers with these digits backwards
 UNSORTED = re.compile("[\u0300-\u036f\u0590-\u1cff\ufb1d-\ufdff\ufe70-\ufefc]")   # letters that don't simply follow one another
 
-SIGNS = "Dingbats"   # the font for ticks in forms
+SIGNS = "Dingbats"   # the font for ticks in forms, which calls a tick "4"
+# Unicode has its signs in the same order, except those it had before, such as the dot of a chosen button.
+SIGN = {n: n + 0x26e0 for n in range(0x21, 0x7f)} | dict(zip(b"%*+Hlnstuw", "\u260e\u261b\u261e\u2605\u25cf\u25a0\u25b2\u25bc\u25c6\u25d7"))
 
 
 @dataclass
@@ -110,10 +112,10 @@ def read_blocks(page, more=0):
         for s in line["spans"]:
             for c in s["chars"]:   # half a letter can't be written to a file
                 c["c"] = "\ufffd" if "\ud800" <= c["c"] <= "\udfff" else c["c"]
-            if SIGNS in s["font"]:   # it calls a tick "4", and Unicode has the same signs in the same order
+            if SIGNS in s["font"]:
                 for c in s["chars"]:
-                    c["c"] = chr(ord(c["c"]) + 0x26e0) if "!" <= c["c"] <= "~" else c["c"]
-                s["font"] = ""   # which knows them by the old names only
+                    c["c"] = c["c"].translate(SIGN)
+                s["font"], s["signs"] = "", True   # the font knows them by the old names only
             s["text"] = "".join(c["c"] for c in s["chars"])
     texts = [b for b in blocks if b["type"] == 0]
     whole = _words(texts)
@@ -473,14 +475,12 @@ def plain_text(page):
 
 
 def _odd(page, texts):
-    """Has ticks, or mostly lines that run up or down, whose words sorting would strew over the page."""
+    """Has ticks, or runs up, down or upside down, so that sorting would strew its words over the page."""
     if page.first_widget or any(SIGNS in f[3] for f in page.get_fonts()):
         return True
-    tall = sum(len("".join(b["lines"])) for b in texts if b["bbox"][3] - b["bbox"][1] > b["bbox"][2] - b["bbox"][0])
-    if tall <= sum(len("".join(b["lines"])) for b in texts) / 2:
-        return False
-    lines = [line for b in page.get_text("dict", flags=0)["blocks"] for line in b["lines"]]
-    return sum(abs(line["dir"][1]) > 0.7 for line in lines) > len(lines) / 2
+    most = max(texts, key=lambda b: len("".join(b["lines"])), default=None)   # looking at all of them takes longer
+    lines = [line for b in page.get_text("dict", clip=most["bbox"], flags=0)["blocks"] for line in b["lines"]] if most else []
+    return sum(line["dir"][0] < 0.7 for line in lines) > len(lines) / 2
 
 
 def _printed(lines):
@@ -517,9 +517,10 @@ def table_rows(page):
     if tables:
         return [t.rows for t in tables]
     lines, whole, spans = {}, _words(blocks), [s for b in blocks for line in b["lines"] for s in line["spans"]]
-    ticks = {tuple(map(round, s["bbox"])): s["text"] for s in spans if not s["font"]}
+    signs = [s["bbox"] for s in spans if "signs" in s]
     for x0, y0, x1, y1, word, *_ in sorted(page.get_text("words"), key=lambda w: (w[3], w[0])):
-        word = ticks.get(tuple(map(round, (x0, y0, x1, y1))), word)
+        if any(a < (x0 + x1) / 2 < c and b < (y0 + y1) / 2 < d for a, b, c, d in signs):
+            word = word.translate(SIGN)
         key = next((k for k in lines if abs(k - y1) < 0.4 * (y1 - y0)), y1)
         lines.setdefault(key, []).append((x0, x1, word, y1 - y0))
     cells = []
