@@ -151,7 +151,7 @@ def remove_letters(page, areas, slim):
 
 
 def _only_behind(page, area):
-    """Whether all drawings that stick out of an area just pass through it, as backgrounds, frames and table lines do.
+    """Whether all drawings in an area just pass through it, as backgrounds, frames and table lines do.
 
     Signatures, bars and drawn letters bend or end inside it."""
     if page.parent.get_ocgs():   # what a hidden layer holds is not in the list
@@ -159,8 +159,6 @@ def _only_behind(page, area):
     for d in page.get_drawings():
         pad = max((d.get("width") or 0) / 2, 0.1)
         edge = (-pad, -pad, pad, pad)
-        if area.contains(d["rect"] + edge):
-            continue
         for kind, *points in (item[:5] for item in d["items"]):
             box = points[0] if kind == "re" else points[0].rect if kind == "qu" else pymupdf.Rect(
                 min(p.x for p in points), min(p.y for p in points), max(p.x for p in points), max(p.y for p in points))
@@ -182,10 +180,13 @@ def redact(page, rect, fill=(0, 0, 0)):
     before = spoken.words_on(page)
     less = min(2, rect.height * 0.15)
     remove_letters(page, [rect.quad], lambda q: (q.rect + (0, less, 0, -less)).quad)
-    page.add_redact_annot(rect, fill=fill)
+    page.add_redact_annot(rect, fill=False)
     page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_PIXELS, text=pymupdf.PDF_REDACT_TEXT_NONE,
-                          graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED if _only_behind(page, rect)
-                          else pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_TOUCHED)
+                          graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED)
+    # MuPDF takes strokes for up to ten times as wide as they are, so some that are covered can still be there.
+    rest = pymupdf.PDF_REDACT_LINE_ART_NONE if _only_behind(page, rect) else pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_TOUCHED
+    page.add_redact_annot(rect, fill=fill)
+    page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, text=pymupdf.PDF_REDACT_TEXT_NONE, graphics=rest)
     gone = before - spoken.words_on(page)
     spoken.forget(page, gone)
     spoken.forget_tags(page.parent, gone, page)

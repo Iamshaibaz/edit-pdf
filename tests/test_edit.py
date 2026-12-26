@@ -135,11 +135,11 @@ class EditPage(ToolCase):
         edit.redact(page, (110, 203, 180, 215))
         self.assertEqual(list(page.annots()), [])
         self.assertEqual(page.get_text().split(), "Bill to: Northwind Contact: To pay: 14,250.00".split())
-        for signed in (True, False):   # nothing of what was drawn stays below; a background does
-            page = doc.new_page()
+        for signed in ([(100, 212), (140, 180), (160, 240), (190, 212)], [(115, 209), (130, 205), (150, 213), (175, 209)], None):
+            page = doc.new_page()   # nothing of what was drawn stays below, partly or all; a background does
             page.draw_rect(page.rect, color=None, fill=(0.9, 0.9, 1))
             if signed:
-                page.draw_bezier((100, 212), (140, 180), (160, 240), (190, 212))
+                page.draw_bezier(*signed, width=2)
             edit.redact(page, (110, 203, 180, 215))
             self.assertEqual(len(page.get_drawings()), 1 if signed else 2)
 
