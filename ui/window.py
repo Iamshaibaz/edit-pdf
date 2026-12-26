@@ -5,7 +5,8 @@ from pathlib import Path
 from PySide6.QtCore import QEasingCurve, QProcess, QPropertyAnimation, QSettings, QTimer
 from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QGraphicsOpacityEffect, QInputDialog, QLineEdit, QMainWindow, QMessageBox, QStackedWidget,
+    QApplication, QFileDialog, QGraphicsOpacityEffect, QInputDialog, QLineEdit, QMainWindow, QMessageBox, QPushButton,
+    QStackedWidget,
 )
 
 from core.document import NeedPassword, PdfFile
@@ -16,6 +17,7 @@ from core.to_pdf import ALL, ext
 from . import theme
 from .editor import Editor
 from .home import Home
+from .theme import icon
 from .toolpage import ToolPage, files_in
 from .widgets import IconButton, Toast, shortcut
 
@@ -240,10 +242,14 @@ class Window(QMainWindow):
         theme.apply(QApplication.instance())
         for b in self.findChildren(IconButton):
             b.recolor()
+        for b in self.findChildren(QPushButton):   # those with a name have white or coloured icons
+            if getattr(b, "icon_name", "") and (not b.objectName() or b.icon_name == "all"):
+                b.setIcon(icon(b.icon_name, size=18))
         self.editor.canvas.recolor()
         if self.editor.file:
             self.editor._show_tool(self.editor.canvas.tool)
         self.home.drop.recolor()
+        self.tools.drop.recolor()
         for w in self.findChildren(type(self.home)):
             w.update()
 

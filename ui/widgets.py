@@ -140,9 +140,7 @@ class Segmented(QFrame):
 
     def __init__(self, choices, value):
         super().__init__()
-        self.setStyleSheet(f"QFrame{{background:{C['hover']};border-radius:10px}}"
-                           "QPushButton{background:transparent;border:none;padding:6px 12px;border-radius:8px}"
-                           f"QPushButton:checked{{background:{C['pick']};font-weight:600}}")
+        self.setObjectName("segmented")
         row = QHBoxLayout(self)
         row.setContentsMargins(3, 3, 3, 3)
         row.setSpacing(2)

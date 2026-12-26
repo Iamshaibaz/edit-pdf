@@ -7,7 +7,6 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QInputDialog, QLineEdit, QScr
 from core import ai
 from core.job import ToolError
 
-from .theme import C
 from .widgets import IconButton, button, clear, label
 
 
@@ -80,13 +79,10 @@ class Assistant(QFrame):
         self._bubble("Ask a question, or get a summary. This uses the model you have loaded in LM Studio; nothing is sent online.", "hint")
 
     def _bubble(self, text, who):
-        w = label(text, "dim" if who == "hint" else "", wrap=True)
+        w = label(text, "dim" if who == "hint" else who, wrap=True)
         w.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        if who == "me":
-            w.setStyleSheet(f"background:{C['accent']};color:white;border-radius:14px;padding:9px 13px;")
-        elif who == "ai":
+        if who == "ai":
             w.setTextFormat(Qt.MarkdownText)
-            w.setStyleSheet(f"background:{C['card']};border:1px solid {C['line']};border-radius:14px;padding:9px 13px;")
         self.talk.addWidget(w)
         self._down()
         return w

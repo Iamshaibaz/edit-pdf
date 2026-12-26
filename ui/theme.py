@@ -123,6 +123,8 @@ QLabel { background: transparent; }
 #findbar { background: %(raised)s; border: 1px solid %(line)s; border-radius: 14px; }
 #divider { background: %(line)s; }
 #toast { background: %(raised)s; border: 1px solid %(line)s; border-radius: 14px; }
+#me { background: %(accent)s; color: white; border-radius: 14px; padding: 9px 13px; }
+#ai { background: %(card)s; border: 1px solid %(line)s; border-radius: 14px; padding: 9px 13px; }
 
 QPushButton { background: %(raised)s; border: 1px solid %(line)s; border-radius: 10px; padding: 8px 16px; font-weight: 500; }
 QPushButton:hover { background: %(hover)s; } QPushButton:pressed { background: %(press)s; }
@@ -136,6 +138,10 @@ QPushButton#big:hover { background: %(accent2)s; } QPushButton#big:disabled { ba
 QPushButton#link { background: transparent; border: none; color: %(accent2)s; padding: 4px 6px; } QPushButton#link:hover { text-decoration: underline; }
 QPushButton#nav { background: transparent; border: none; border-radius: 9px; text-align: left; padding: 8px 10px; font-weight: 500; }
 QPushButton#nav:hover { background: %(hover)s; } QPushButton#nav:checked { background: %(soft)s; color: %(accent2)s; font-weight: 600; }
+
+#segmented { background: %(hover)s; border-radius: 10px; }
+#segmented QPushButton { background: transparent; border: none; padding: 6px 12px; border-radius: 8px; }
+#segmented QPushButton:checked { background: %(pick)s; font-weight: 600; }
 
 QToolButton { background: transparent; border: none; border-radius: 9px; padding: 6px; }
 QToolButton:hover { background: %(hover)s; } QToolButton:pressed { background: %(press)s; }

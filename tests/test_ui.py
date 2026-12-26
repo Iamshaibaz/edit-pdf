@@ -21,6 +21,7 @@ from core.registry import TOOLS
 from core.system import MAC
 from editpdf import App
 from ui import sign, theme
+from ui.widgets import Segmented
 from ui.window import Window
 
 from .helpers import ToolCase, picture
@@ -798,10 +799,13 @@ class Ui(ToolCase):
 
     def test_theme_switch(self):
         self.open()
+        self.w.open_tool("rotate")
+        choice = self.w.tools.findChild(Segmented)
         for dark in (True, False):
             with mock.patch.object(theme, "is_dark", lambda d=dark: d):
                 self.w.recolor()
             QTest.qWait(10)
+            self.assertEqual(choice.grab().toImage().pixelColor(choice.width() // 2, 1).name(), theme.C["hover"])
         self.assertEqual(theme.C["bg"], theme.LIGHT["bg"])
 
     def test_asking_leaves_turned_pages_alone(self):
