@@ -55,19 +55,22 @@ close_disk() {
 
 copy_app() {  # copy_app DISK_IMAGE APP: out of the disk image, into the folder for apps
   local app="${APPS:?}/${2:?}.app" new="${APPS:?}/.${2:?}.new" old="${APPS:?}/.${2:?}.old"
+  rm -rf "${new:?}" "${old:?}"* 2>/dev/null || true
+  old="$old.$$"   # a new name each time: what belongs to another account can be moved, but not removed
   mkdir -p "$TMP/disk"
   hdiutil attach -quiet -nobrowse -readonly -noautoopen -mountpoint "$TMP/disk" "$1" </dev/null || return 1
   DISK="$TMP/disk"
-  rm -rf "${new:?}" "${old:?}"
+  NEW="$new"
   if ! ditto "$DISK/$2.app" "$new" || ! codesign --verify --deep --strict "$new"; then
     rm -rf "${new:?}"
     close_disk
     return 1
   fi
   close_disk
-  [ ! -e "$app" ] || mv "$app" "$old"  # the old version stays until the new one is complete
-  mv "$new" "$app"
-  rm -rf "${old:?}"
+  [ ! -e "$app" ] || mv "$app" "$old" || return 1  # the old version stays until the new one is complete
+  mv "$new" "$app" || { [ ! -e "$old" ] || mv "$old" "$app"; return 1; }
+  NEW=""
+  rm -rf "${old:?}" 2>/dev/null || true
 }
 
 libreoffice_there() { [ -d /Applications/LibreOffice.app ] || [ -d "$HOME/Applications/LibreOffice.app" ]; }
@@ -140,7 +143,7 @@ Get LibreOffice from https://www.libreoffice.org, or run this command again late
   fi
 
   step "Done"
-  say "$NAME is in $(short "$APPS"). Open it from Launchpad, or with: open -a \"$NAME\""
+  say "$NAME is in $(short "$APPS"). Open it there, or with: open -a \"$NAME\""
   say "To update it, run the same command again. To remove it: … | bash -s -- --uninstall"
 }
 
@@ -306,7 +309,7 @@ EOF
 finish() {
   close_disk
   rm -rf "${TMP:?}"
-  [ -z "$NEW" ] || rm -rf "${NEW:?}"  # what is left of an update that failed
+  [ -z "$NEW" ] || rm -rf "${NEW:?}"  # what is left of an installation that failed or was stopped
 }
 
 main() {
