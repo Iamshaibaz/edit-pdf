@@ -71,6 +71,19 @@ class ToPdf(ToolCase):
         r = self.pdf("img-pdf", self.dir / "photo.jpg")[0].rect
         self.assertLess(r.width, r.height)
 
+    def test_photos_keep_their_size_and_shades(self):
+        import pillow_heif
+        photo = self.dir / "photo.heic"
+        pillow_heif.from_pillow(Image.open(io.BytesIO(picture(size=(900, 600))))).save(photo)
+        photo.rename(self.dir / "renamed.jpg")
+        doc = self.pdf("img-pdf", self.dir / "renamed.jpg")
+        self.assertEqual(doc.extract_image(doc[0].get_images()[0][0])["ext"], "jpeg")
+        Image.new("I;16", (50, 50), 32768).save(self.dir / "scan.tif")
+        self.assertAlmostEqual(self.pdf("img-pdf", self.dir / "scan.tif")[0].get_pixmap().pixel(20, 20)[0], 128, delta=2)
+        with mock.patch.object(to_pdf.Path, "read_bytes", return_value=picture()):   # the size of a photo with 200 million points
+            to_pdf.open_image("a.png")
+        self.assertGreater(2 * Image.MAX_IMAGE_PIXELS, 16320 * 12240)
+
     def test_text_files(self):
         for name, text, want in (("a.txt", "hello <b> \u0939\u093f\n  world", "hello <b>"), ("b.md", "# Title\n\n- one\n\n|a|b|\n|-|-|\n|x|y|", "Title"),
                                  ("c.xml", "<a>\n <b>1</b>\n</a>", "<b>1</b>"), ("d.csv", "x,y\n1,2", "x"),

@@ -54,19 +54,28 @@ def office(job, path, kind="pdf"):
     return made[0]
 
 
+def open_image(path):
+    """Phones save HEIC, which some apps then call .jpg, and up to 200 million points."""
+    import pillow_heif
+    from PIL import Image
+    pillow_heif.register_heif_opener()
+    Image.MAX_IMAGE_PIXELS = 110_000_000   # Pillow refuses twice as much
+    return Image.open(io.BytesIO(Path(path).read_bytes()))
+
+
 def load_image(path):
-    from PIL import Image, ImageOps
-    if ext(path) in ("heic", "heif"):
-        import pillow_heif
-        pillow_heif.register_heif_opener()
-    return ImageOps.exif_transpose(Image.open(io.BytesIO(Path(path).read_bytes())))
+    from PIL import ImageOps
+    im = open_image(path)
+    kind, im = im.format, ImageOps.exif_transpose(im)
+    im.format = kind   # which the turned copy doesn't know
+    return im
 
 
 def add_image(doc, path, options):
     """Add a picture as pages; photos from a phone are turned the right way up."""
-    from PIL import Image, ImageSequence
+    from PIL import ImageSequence
     size, margin = options.get("size", "fit"), float(options.get("margin", 0))
-    raw = Image.open(io.BytesIO(Path(path).read_bytes())) if ext(path) not in ("heic", "heif") else load_image(path)
+    raw = open_image(path)
     turned = (raw.getexif().get(0x0112, 1) or 1) != 1
     frames = ImageSequence.Iterator(raw) if getattr(raw, "n_frames", 1) > 1 and ext(path) in ("tif", "tiff") else [raw]
     for frame in frames:
@@ -78,8 +87,11 @@ def add_image(doc, path, options):
             out = io.BytesIO()
             see_through = im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info
             photo = raw.format in ("JPEG", "HEIF", "WEBP", "MPO") and not see_through
+            how = {"quality": 93, "icc_profile": im.info.get("icc_profile") if im.mode == "RGB" else None} if photo else {}
+            if im.mode.startswith("I;16"):   # 65536 shades of grey, of which convert() makes white
+                im = im.convert("I").point(lambda v: v / 257).convert("L")
             im = im.convert("RGBA" if see_through else "RGB") if im.mode != "1" else im
-            im.save(out, *(("JPEG",) if photo else ("PNG",)), **({"quality": 93} if photo else {}))
+            im.save(out, "JPEG" if photo else "PNG", **how)
             data = out.getvalue()
         if size == "fit":
             dpi = raw.info.get("dpi", (0, 0))[0] or 0
