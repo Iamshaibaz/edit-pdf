@@ -15,6 +15,7 @@ from PySide6.QtGui import QAction, QDropEvent, QFileOpenEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
 
+from core import edit
 from core.registry import TOOLS
 from core.system import MAC
 from editpdf import App
@@ -227,6 +228,33 @@ class Ui(ToolCase):
         self.click(0, 307, 567)
         self.assertEqual([w.field_value for w in self.doc()[0].widgets()][0], "Asha")
         self.assertNotIn([w.field_value for w in self.doc()[0].widgets()][1], (False, "Off"))
+
+    def test_answer_shown_on_two_pages(self):
+        path = self.report(pages=2)
+        doc = pymupdf.open(path)
+        field = doc.get_new_xref()
+        for n in (0, 1):
+            edit.add_field(doc[n], "text", (300, 500, 450, 520))
+        boxes = [next(doc[n].widgets()).xref for n in (0, 1)]
+        doc.update_object(field, f"<</FT/Tx/T(name)/Kids[{boxes[0]} 0 R {boxes[1]} 0 R]>>")
+        for x in boxes:
+            doc.xref_set_key(x, "T", "null")
+            doc.xref_set_key(x, "Parent", f"{field} 0 R")
+        doc.xref_set_key(doc.pdf_catalog(), "AcroForm/Fields", f"[{field} 0 R]")
+        self.path = self.dir / "form.pdf"
+        doc.save(self.path)
+        self.w.open_path(self.path)
+        self.settle()
+        old = self.c.items_[1].pixmap.cacheKey()
+        self.click(0, 370, 510)
+        QTest.keyClicks(self.c.box, "Asha")
+        self.key(Qt.Key_Return)
+        self.settle()
+        self.assertNotEqual(self.c.items_[1].pixmap.cacheKey(), old)
+        self.e.save()
+        doc = pymupdf.open(self.path)
+        look = int(doc.xref_get_key(next(doc[1].widgets()).xref, "AP/N")[1].split()[0])
+        self.assertIn(b"Asha", doc.xref_stream(look))
 
     def test_place_picture_and_signature(self):
         self.open()

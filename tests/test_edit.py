@@ -130,6 +130,35 @@ class EditPage(ToolCase):
         self.assertEqual(edit.widget_at(page, (310, 510)).field_value, "Asha")
         self.assertNotIn(edit.widget_at(page, (308, 568)).field_value, (False, "Off", ""))
 
+    def test_boxes_that_share_a_field(self):
+        doc = pymupdf.open()
+        page, field = doc.new_page(), doc.get_new_xref()
+        for n in range(3):
+            edit.add_field(page, "check", (100, 100 + 30 * n, 116, 116 + 30 * n))
+        boxes = [w.xref for w in page.widgets()]
+        doc.update_object(field, f"<</FT/Btn/T(sex)/V/Off/Kids[{' '.join(f'{x} 0 R' for x in boxes)}]>>")
+        for x, state in zip(boxes, ("Female", "Male", "Not#20said")):
+            doc.xref_set_key(x, "AP/N", doc.xref_get_key(x, "AP/N")[1].replace("/Yes", f"/{state}"))
+            doc.xref_set_key(x, "T", "null")
+            doc.xref_set_key(x, "Parent", f"{field} 0 R")
+        for click, want in ((0, "/Female"), (1, "/Male"), (2, "/Not said"), (2, "/Off")):
+            doc = pymupdf.open("pdf", doc.tobytes())
+            x = boxes[click]
+            edit.fill(doc[0], x, not edit.ticked(doc, x))
+            self.assertEqual([edit.ticked(doc, b) for b in boxes], [b == x and want != "/Off" for b in boxes])
+            self.assertEqual(doc.xref_get_key(field, "V"), ("name", want))
+
+    def test_choice_shows_its_words_and_keeps_its_code(self):
+        page = self.page()
+        field = pymupdf.Widget()
+        field.field_name, field.field_type, field.rect = "land", pymupdf.PDF_WIDGET_TYPE_COMBOBOX, pymupdf.Rect(300, 500, 450, 520)
+        field.choice_values, field.field_value = [("DE", "Germany"), ("IN", "India")], "DE"
+        page.add_widget(field)
+        edit.fill(page, next(page.widgets()).xref, "IN", "India")
+        page = self.save()
+        self.assertIn("India", page.get_text())
+        self.assertEqual(next(page.widgets()).field_value, "IN")
+
     def test_crop_and_reorder(self):
         self.page()
         edit.crop(self.doc, [0, 1], (50, 50, 400, 500))

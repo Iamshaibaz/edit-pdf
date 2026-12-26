@@ -1,5 +1,6 @@
 """Changes the editor makes to a page. All points are as seen on screen, in PDF units."""
 import re
+from urllib.parse import quote
 
 import pymupdf
 
@@ -169,8 +170,16 @@ def widget_at(page, point):
     return next((w for w in page.widgets() if p in w.rect), None)
 
 
-def fill(page, xref, value):
-    """Answer a form field. For tick boxes and round buttons `value` is True or False."""
+def ticked(doc, xref):
+    """Whether this very box is ticked; its field may have others."""
+    return doc.xref_get_key(xref, "AS")[1] not in ("null", "/Off")
+
+
+def fill(page, xref, value, label=None):
+    """Answer a form field. For tick boxes and round buttons `value` is True or False.
+
+    `label` is what a choice says on the page, where the form keeps a code for it."""
+    doc = page.parent
     field = next(w for w in page.widgets() if w.xref == xref)
     if field.field_type == pymupdf.PDF_WIDGET_TYPE_RADIOBUTTON:
         for other in page.widgets():
@@ -178,8 +187,20 @@ def fill(page, xref, value):
                 other.field_value = False
                 other.update()
         field = next(w for w in page.widgets() if w.xref == xref)
-    field.field_value = value
+    field.field_value = value if label is None else label
     field.update()
+    parent = _refs(doc, xref, "Parent") if doc.xref_get_key(xref, "T")[0] == "null" else []
+    if parent and field.field_type in (pymupdf.PDF_WIDGET_TYPE_CHECKBOX, pymupdf.PDF_WIDGET_TYPE_RADIOBUTTON):
+        state = doc.xref_get_key(xref, "AS")[1][1:]
+        name = "/" + quote(state, safe="").replace("%", "#")   # how a PDF writes spaces and other letters in a name
+        doc.xref_set_key(parent[0], "V", name)
+        boxes = _refs(doc, parent[0], "Kids") if field.field_type == pymupdf.PDF_WIDGET_TYPE_CHECKBOX else []
+        for box in boxes:   # such as Yes and No: only one stays ticked
+            doc.xref_set_key(box, "V", "null")
+            if box != xref:
+                doc.xref_set_key(box, "AS", name if doc.xref_get_key(box, "AP/N/" + state)[0] != "null" else "/Off")
+    elif label not in (None, value):
+        doc.xref_set_key(*parent or [xref], "V", pymupdf.get_pdf_str(value))
 
 
 def annot_at(page, point):

@@ -727,14 +727,15 @@ class Canvas(QGraphicsView):
         if widget.field_flags & 1:
             self.said.emit("This form field can't be changed", "lock")
         elif kind in (pymupdf.PDF_WIDGET_TYPE_CHECKBOX, pymupdf.PDF_WIDGET_TYPE_RADIOBUTTON):
-            on = widget.field_value in (False, "Off", "", None) or kind == pymupdf.PDF_WIDGET_TYPE_RADIOBUTTON
-            self.change.emit(lambda doc: edit.fill(doc[n], xref, on), [n], "")
+            on = kind == pymupdf.PDF_WIDGET_TYPE_RADIOBUTTON or not edit.ticked(self.doc, xref)
+            self.change.emit(lambda doc: edit.fill(doc[n], xref, on), None, "")   # other pages may show the same field
         elif kind in (pymupdf.PDF_WIDGET_TYPE_COMBOBOX, pymupdf.PDF_WIDGET_TYPE_LISTBOX):
             from PySide6.QtWidgets import QMenu
             menu = QMenu(self)
             for choice in widget.choice_values or []:
                 value, text = choice if isinstance(choice, (tuple, list)) else (choice, choice)
-                menu.addAction(str(text), lambda v=value: self.change.emit(lambda doc: edit.fill(doc[n], xref, v), [n], ""))
+                menu.addAction(str(text), lambda v=value, t=str(text): self.change.emit(
+                    lambda doc: edit.fill(doc[n], xref, v, t), None, ""))
             menu.exec(QCursor.pos())
         elif kind == pymupdf.PDF_WIDGET_TYPE_TEXT:
             rect = (widget.rect * self.doc[n].rotation_matrix).normalize()
@@ -750,7 +751,7 @@ class Canvas(QGraphicsView):
 
             def keep(text):
                 if text != old:
-                    self.change.emit(lambda doc: edit.fill(doc[n], xref, text), [n], "")
+                    self.change.emit(lambda doc: edit.fill(doc[n], xref, text), None, "")
             self._open_box(box, n, rect, size, "#1d1d1f", keep, grow=False)
 
     # ---- typing on the page ----
