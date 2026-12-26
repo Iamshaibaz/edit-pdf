@@ -22,7 +22,9 @@ def open_pdf(path, password=""):
     doc = pymupdf.open(str(path))
     if not doc.is_pdf:
         raise ValueError(f"{Path(path).name} is not a PDF.")
-    if doc.needs_pass and not doc.authenticate(password or ""):
+    # Kept here, because asking a file again once it is unlocked makes the rest of it unreadable.
+    doc.locked = bool(doc.needs_pass)
+    if doc.locked and not doc.authenticate(password or ""):
         raise NeedPassword(path, wrong=bool(password))
     if len(doc) == 0:
         raise ValueError(f"{Path(path).name} has no pages.")

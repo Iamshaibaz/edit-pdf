@@ -25,7 +25,7 @@ def merge(job):
         job.progress(n / len(job.files), path.name)
         if is_pdf(path):
             doc = job.open(path)
-            if doc.needs_pass:
+            if doc.locked:
                 job.note("One of the files had a password. The merged PDF has none; "
                          "use Protect PDF to add one.")
         else:
@@ -110,7 +110,7 @@ def rotate(job):
 
 def resize(job):
     for path, doc in job.each_pdf():
-        if doc.needs_pass:
+        if doc.locked:
             job.note("The resized PDF has no password; use Protect PDF to add one.")
         doc.bake()
         out = pymupdf.open()

@@ -67,6 +67,16 @@ class Organize(ToolCase):
             self.assertTrue(doc.needs_pass, tool)
             self.assertEqual(doc.authenticate("boss"), 4, tool)
 
+    def test_locked_pdf_can_be_merged_and_resized(self):
+        path, open_one = self.report(**AES), self.report("open.pdf")
+        for tool, files, more in (("merge", (open_one, path), {}), ("resize", (path,), {"size": "A5"}), ("pdfa", (path,), {})):
+            doc = self.pdf(tool, *files, passwords={str(path): "pw"}, **more)
+            self.assertFalse(doc.needs_pass, tool)
+            self.assertIn("password", " ".join(self.job.notes), tool)
+            for page in doc:
+                self.assertIn("banana", page.get_text(), tool)
+                self.assertEqual(len(page.get_images()), 1, tool)
+
 
 class Optimize(ToolCase):
     def test_compress(self):

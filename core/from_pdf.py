@@ -490,7 +490,7 @@ def to_pdfa(job):
         raise ToolError("Making PDF/A files needs Ghostscript and its colour profiles.")
     for path, doc in job.each_pdf():
         source, target = job.temp / "in.pdf", job.temp / "out.pdf"
-        if doc.needs_pass:
+        if doc.locked:
             job.note("PDF/A files can't have a password, so the new file has none.")
         doc.save(source, encryption=pymupdf.PDF_ENCRYPT_NONE)
         head = job.temp / "pdfa.ps"
