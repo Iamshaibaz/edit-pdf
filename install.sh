@@ -38,7 +38,7 @@ fetch() {  # fetch URL FILE [show]
     if [ "${3:-}" = show ] && [ -t 2 ]; then curl -fL --retry 3 --progress-bar -o "$2" "$1"
     else curl -fsSL --retry 3 -o "$2" "$1"; fi
   elif command -v wget >/dev/null 2>&1; then wget -q -O "$2" "$1"
-  else die "neither curl nor wget is installed."; fi
+  else die "neither curl nor wget is installed."; fi && [ -s "$2" ]  # with --retry, the curl of macOS 27 calls a failure a success
 }
 
 sum() {  # the SHA-256 checksum of a file
