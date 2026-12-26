@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs all tests with the Python and the packages inside a built app: packaging/check-mac.sh dist/Edit-PDF.app
+# Runs all tests with the Python and the packages inside a built app: packaging/check-mac.sh "dist/Blue Pencil.app"
 set -euo pipefail
 APP="$(cd "$1" && pwd)"
 cd "$(dirname "$0")/.."

@@ -4,7 +4,7 @@
 # Needs uv (https://docs.astral.sh/uv) and Apple's command line tools (xcode-select --install).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-NAME="Edit-PDF" ID="io.github.iamshaibaz.edit-pdf" PYTHON="3.13.13" MACOS="14.0"
+NAME="Blue Pencil" ID="io.github.iamshaibaz.edit-pdf" PYTHON="3.13.13" MACOS="14.0"
 ARCH="${1:-$(uname -m)}" VERSION="$(cat VERSION)" OUT="$PWD/dist"
 [ "$ARCH" = arm64 ] && KIND=aarch64 || KIND="$ARCH"
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Installs Edit-PDF on macOS or Linux in one step, with everything its tools need.
+# Installs Blue Pencil on macOS or Linux in one step, with everything its tools need.
 #
 #   curl -fsSL https://raw.githubusercontent.com/Iamshaibaz/edit-pdf/main/install.sh | bash
 #
 # Options: run it with --help.
 set -euo pipefail
 
-NAME="Edit-PDF"
+NAME="Blue Pencil"
 REPO="Iamshaibaz/edit-pdf"
 URL="https://github.com/$REPO"
 AGAIN="curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | bash"

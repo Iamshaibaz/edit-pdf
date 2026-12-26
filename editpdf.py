@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Edit-PDF: a PDF editor and toolbox for Linux and macOS."""
+"""Blue Pencil: a PDF editor and toolbox for Linux and macOS."""
 import sys
 
 from PySide6.QtCore import QEvent, QTimer

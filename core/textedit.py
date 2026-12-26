@@ -389,7 +389,7 @@ def replace_line(snapshot, page_no, line, new, password=""):
 
     drawn = "".join(c for c, *_ in placed)
     if COMPLEX.search(drawn) or COMPLEX.search(line.text[start:]):
-        raise EditError("This language's letters join together, and Edit-PDF can't "
+        raise EditError("This language's letters join together, and this app can't "
                         "write them correctly yet.")
     if "\ufffd" in drawn:
         raise EditError("This PDF doesn't say which letters these shapes are, "

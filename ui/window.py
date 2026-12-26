@@ -20,7 +20,7 @@ from .widgets import IconButton, Toast, shortcut
 
 
 class Window(QMainWindow):
-    NAME = "Edit-PDF"
+    NAME = "Blue Pencil"
 
     def __init__(self):
         super().__init__()

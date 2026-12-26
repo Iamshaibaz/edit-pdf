@@ -1,4 +1,4 @@
-# Edit-PDF
+# Blue Pencil
 
 A PDF editor and toolbox for Linux: edit the text in a PDF, sign, merge, split, compress, convert and more. Everything runs on your computer; files are never uploaded.
 
