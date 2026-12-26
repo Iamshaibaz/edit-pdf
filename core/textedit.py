@@ -6,20 +6,17 @@ same place, size and colour. The PDF's own font is reused when it holds every le
 needed; otherwise a similar installed font is used.
 """
 import io
-import logging
 import re
-import subprocess
 from collections import Counter
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from statistics import median
 
 import pymupdf
-from fontTools import subset
-from fontTools.ttLib import TTFont, newTable
-from fontTools.ttLib.tables._c_m_a_p import cmap_format_12
+from fontTools.ttLib import TTFont
 
-logging.getLogger("fontTools").setLevel(logging.ERROR)
+from .fonts import COMPLEX, installed_font, with_letter_table
+
 # Keep "ABCDEF+" prefixes: they tell apart two cut-down copies of the same font.
 pymupdf.TOOLS.set_subset_fontnames(True)
 
@@ -32,8 +29,6 @@ BUILTIN = {
     "Times-Italic": "tiit", "Times-BoldItalic": "tibi", "Courier": "cour",
     "Courier-Bold": "cobo", "Courier-Oblique": "coit", "Courier-BoldOblique": "cobi",
 }
-# Scripts whose letters join or reorder; writing them glyph by glyph would garble them.
-COMPLEX = re.compile("[\u0590-\u109f\u1780-\u17ff\ufb1d-\ufdff\ufe70-\ufeff]")
 
 
 # Fonts draw these pairs with one shape; read them as the plain letter so that
@@ -191,24 +186,6 @@ def rebuild_truetype(data, used):
     return with_letter_table(tt, table)
 
 
-def with_letter_table(tt, table):
-    """Load a fontTools font with this {letter: glyph} table; returns (font, its letters)."""
-    # One letter per glyph, the lowest code: the PDF maps each glyph back to one letter.
-    lowest = {}
-    for uni in sorted(table, reverse=True):
-        lowest[table[uni]] = uni
-    table = {uni: name for name, uni in lowest.items()}
-    sub = cmap_format_12(12)
-    sub.platformID, sub.platEncID, sub.language = 3, 10, 0
-    sub.format, sub.reserved, sub.length, sub.nGroups = 12, 0, 0, 0
-    sub.cmap = table
-    tt["cmap"] = newTable("cmap")
-    tt["cmap"].tableVersion, tt["cmap"].tables = 0, [sub]
-    out = io.BytesIO()
-    tt.save(out)
-    return pymupdf.Font(fontbuffer=out.getvalue()), set(table)
-
-
 def original_font(doc, page, name):
     """The PDF's own font as (font, letters it can draw), or None if it can't be reused."""
     used = used_glyphs(doc, page, name)
@@ -235,37 +212,28 @@ def original_font(doc, page, name):
     return best
 
 
+def family_of(name):
+    """The plain family in a PDF font name: "TimesNewRomanPS-BoldMT" is "Times New Roman"."""
+    family = re.split("[,-]", name)[0]
+    family = re.sub("(PS)?(MT)?$", "", family)
+    family = re.sub("(?<=[a-z])(?=[A-Z])", " ", family)
+    return re.sub("[^A-Za-z0-9 ]", "", family).strip()
+
+
+def generic_of(style):
+    return ("Liberation Mono" if style.flags & MONO else
+            "Liberation Serif" if style.flags & SERIF else "Liberation Sans")
+
+
 def similar_font(style, letters):
     """An installed font that looks like the one named in the PDF."""
     name = style.font.split("+")[-1]
     low = name.lower()
     bold = style.flags & BOLD or re.search("bold|black|heavy", low)
     italic = style.flags & ITALIC or re.search("italic|oblique", low)
-    family = re.split("[,-]", name)[0]
-    family = re.sub("(PS)?(MT)?$", "", family)
-    family = re.sub("(?<=[a-z])(?=[A-Z])", " ", family)
-    family = re.sub("[^A-Za-z0-9 ]", "", family).strip()
-    generic = ("Liberation Mono" if style.flags & MONO else
-               "Liberation Serif" if style.flags & SERIF else "Liberation Sans")
-    pattern = ",".join(filter(None, [family, generic])) + ":variable=false" \
-        + (":bold" if bold else "") + (":italic" if italic else "")
-    try:
-        path, index = subprocess.run(
-            ["fc-match", "-f", "%{file}|%{index}", pattern],
-            capture_output=True, text=True, timeout=10, check=True).stdout.split("|")
-        # Embed only Latin letters plus what is needed, not a whole font file.
-        tt = TTFont(path, fontNumber=int(index))
-        opts = subset.Options(layout_features=[], name_IDs=["*"], notdef_outline=True)
-        cut = subset.Subsetter(opts)
-        cut.populate(unicodes={*range(0x20, 0x180), *range(0x2010, 0x2030), 0x20AC, *letters})
-        cut.subset(tt)
-        return with_letter_table(tt, tt.getBestCmap())
-    except Exception:   # no fontconfig, or a font fontTools can't cut down
-        kind = "co" if style.flags & MONO else "ti" if style.flags & SERIF else "he"
-        plain = {"co": "cour", "ti": "tiro", "he": "helv"}[kind]
-        font = pymupdf.Font(kind + "bi" if bold and italic else kind + "bo" if bold
-                            else kind + "it" if italic else plain)
-    return font, {u for u in letters if font.has_glyph(u)}
+    font, has = installed_font(",".join(filter(None, [family_of(name), generic_of(style)])), bool(bold),
+                               bool(italic), frozenset(letters))
+    return font, has & set(letters)
 
 
 # ---- the edit ----
@@ -311,12 +279,19 @@ def room_for(page, line, lines):
     return max(limit, right) - line.origin.x
 
 
-def replace_line(snapshot, page_no, line, new):
+def replace_line(snapshot, page_no, line, new, password=""):
     """Return a Result holding an edited copy of the PDF bytes `snapshot`."""
+
+    def load():
+        doc = pymupdf.open("pdf", snapshot)
+        if doc.needs_pass:
+            doc.authenticate(password)
+        return doc
+
     new = re.sub(r"[\r\n\t]+", " ", new).translate(PLAIN)
     if new == line.text:
         raise EditError("The text was not changed.")
-    src = pymupdf.open("pdf", snapshot)
+    src = load()
     page = src[page_no]
     lines = page_lines(page)
     line = next((o for o in lines if o.text == line.text
@@ -329,9 +304,8 @@ def replace_line(snapshot, page_no, line, new):
     if any(line.bbox.intersects(w.rect) for w in page.widgets()):
         raise EditError("This text is inside a form field or a digital signature, "
                         "so it can't be edited here.")
-    start = head
-    while 0 < start < len(old) and old[start].width == 0:   # don't cut a pair in half
-        start -= 1
+    # Never split a word: search would no longer find it. That also keeps "fi" pairs whole.
+    start = line.text.rfind(" ", 0, head) + 1
 
     # Fonts: once one letter is missing, that style is redrawn from its first letter
     # on, so a word never mixes two fonts.
@@ -358,6 +332,16 @@ def replace_line(snapshot, page_no, line, new):
                 start, changing = min(start, first), True
 
     choose_fonts()
+
+    # Better still, write the whole line anew, so it stays one line to other programs too.
+    # Only when the PDF's own fonts can do it; otherwise the untouched part keeps its look.
+    if start:
+        for style in {st for _, _, st in letters}:
+            if style.font not in own:
+                own[style.font] = original_font(src, page, style.font)
+        if all(c.isspace() or own[st.font] and ord(c) in own[st.font][1] for c, _, st in letters):
+            start = 0
+            choose_fonts()
 
     def paired(k):
         """Whether old letter k shares one glyph with a neighbour, such as "ti"."""
@@ -417,12 +401,14 @@ def replace_line(snapshot, page_no, line, new):
 
     # If what follows the change stays exactly where it was, leave it alone.
     stop = len(old)
-    if scale == 1 and tail and start == head:
-        c, _, x, _ = placed[-tail]
-        if abs(x - old[-tail].x) < 0.05 and old[-tail].width:
+    while tail and not old[-tail].c.isspace():
+        tail -= 1
+    if scale == 1 and tail and start and len(placed) > tail:
+        _, _, x, _ = placed[-tail]
+        if abs(x - old[-tail].x) < 0.05:
             stop, placed = len(old) - tail, placed[:-tail]
 
-    doc = pymupdf.open("pdf", snapshot)
+    doc = load()
     if not remove_letters(doc[page_no], line, start, stop):
         raise EditError("This text is built in an unusual way and can't be edited safely. "
                         "Nothing was changed.")

@@ -4,7 +4,7 @@ import unittest
 
 import pymupdf
 
-import textedit as te
+from core import textedit as te
 
 
 def make(draw, rotation=0):
@@ -86,6 +86,14 @@ class EditText(unittest.TestCase):
         page, _ = edit(make(draw), "two", "2222")
         page, _ = edit(page.parent.tobytes(), "2222 three", "2 3")
         self.assertEqual(find(page, "one").text, "one 2 3 four")
+
+    def test_whole_words_stay_findable(self):
+        def draw(p):
+            p.insert_text((72, 80), "above")
+            p.insert_text((72, 100), "Chapter one of the book")
+            p.insert_text((72, 120), "below")
+        page, _ = edit(make(draw), "Chapter one", "Clicked away")
+        self.assertIn("Clicked away of the book", page.get_text())
 
     def test_delete_line(self):
         page, _ = edit(make(lambda p: p.insert_text((72, 100), "remove")), "remove", "")

@@ -1,0 +1,115 @@
+import io
+import unittest
+import zipfile
+from xml.dom.minidom import parseString
+
+import pymupdf
+from PIL import Image
+
+from core.job import ToolError
+
+from .helpers import ToolCase
+
+
+class FromPdf(ToolCase):
+    def one(self, tool, **options):
+        results = self.run_tool(tool, self.report(), **options)
+        self.assertEqual(len(results), 1)
+        return results[0]
+
+    def test_word(self):
+        import docx
+        doc = docx.Document(self.one("pdf-word"))
+        paras = [p for p in doc.paragraphs if p.text.strip()]
+        self.assertEqual((paras[0].text, paras[0].style.name), ("Chapter 1", "Heading 1"))
+        body = next(p for p in paras if "banana" in p.text)
+        self.assertIn("The line goes on over a second line.", body.text)   # two printed lines, one paragraph
+        self.assertTrue(next(r for p in paras for r in p.runs + [r for h in p.hyperlinks for r in h.runs] if r.text == "Important").bold)
+        self.assertEqual([[c.text for c in r.cells] for r in doc.tables[0].rows], [["Item", "Price"], ["Tea", "1,250"], ["Code", "007"]])
+        self.assertAlmostEqual(doc.tables[0].columns[0].cells[0].width.pt, 120, delta=6)
+        self.assertEqual((len(doc.tables), len(doc.inline_shapes), len(doc.sections)), (3, 3, 3))
+        self.assertIn("https://example.com/", [r.target_ref for r in doc.part.rels.values()])
+
+    def test_other_word_formats(self):
+        for kind, start in (("odt", b"PK"), ("rtf", b"{\\rtf"), ("doc", b"\xd0\xcf\x11\xe0")):
+            self.assertTrue(self.one("pdf-word", format=kind).read_bytes().startswith(start), kind)
+
+    def test_powerpoint(self):
+        import pptx
+        deck = pptx.Presentation(self.one("pdf-ppt"))
+        self.assertEqual(len(deck.slides), 3)
+        texts = [s.text_frame.text for s in deck.slides[1].shapes if s.has_text_frame]
+        self.assertIn("Chapter 2", texts)
+        back = next(s for s in deck.slides[1].shapes if s.shape_type == 13)
+        im = Image.open(io.BytesIO(back.image.blob)).convert("L")
+        # The words must not also be painted into the backdrop.
+        self.assertGreater(min(im.crop((140, 130, 700, 200)).tobytes()), 250)
+        self.assertLess(min(im.tobytes()), 100)
+
+    def test_excel_and_csv(self):
+        import openpyxl
+        sheet = openpyxl.load_workbook(self.one("pdf-excel")).worksheets[0]
+        self.assertEqual([[c.value for c in r] for r in sheet.rows], [["Item", "Price"], ["Tea", 1250], ["Code", "007"]])
+        self.assertIn('Tea,"1,250"', self.one("pdf-csv").read_text("utf-8-sig"))
+
+    def test_table_without_lines(self):
+        doc = pymupdf.open()
+        p = doc.new_page()
+        for r, row in enumerate([("Name", "Qty", "Rate"), ("Green tea leaf", "2", "50.5"), ("Milk", "10", "=1+1")]):
+            for x, cell in zip((72, 250, 350), row):
+                p.insert_text((x, 100 + r * 18), cell)
+        path = self.dir / "plain.pdf"
+        doc.save(path)
+        import openpyxl
+        sheet = openpyxl.load_workbook(self.run_tool("pdf-excel", path)[0]).worksheets[0]
+        self.assertEqual([[c.value for c in r] for r in sheet.rows], [["Name", "Qty", "Rate"], ["Green tea leaf", 2, 50.5], ["Milk", 10, "=1+1"]])
+        self.assertEqual(sheet["C3"].data_type, "s")
+
+    def test_images(self):
+        path = self.report()
+        for kind in ("jpg", "png", "webp", "bmp", "gif"):
+            got = self.run_tool("pdf-img", path, format=kind, dpi="96")
+            self.assertEqual(len(got), 3, kind)
+            self.assertEqual(Image.open(got[0]).size[0], 794, kind)
+        self.assertEqual(Image.open(self.run_tool("pdf-img", path, format="tiff")[0]).n_frames, 3)
+        self.assertIn("<svg", self.run_tool("pdf-img", path, format="svg", pages="2")[0].read_text())
+        self.assertEqual(len(self.run_tool("pdf-pics", path)), 3 if len({p.read_bytes() for p in self.job.results}) > 1 else 1)
+
+    def test_text_formats(self):
+        self.assertIn("banana", self.one("pdf-text").read_text())
+        md = self.one("pdf-md").read_text()
+        for want in ("# Chapter 1", "- first point", "| Tea | 1,250 |", "[**Important**](https://example.com/)"):
+            self.assertIn(want, md)
+        page = self.one("pdf-html").read_text()
+        for want in ("<h1>", "<td>Tea</td>", "data:image/", 'href="https://example.com/"'):
+            self.assertIn(want, page)
+
+    def test_epub_opens(self):
+        path = self.one("pdf-epub")
+        with zipfile.ZipFile(path) as z:
+            self.assertEqual(z.namelist()[0], "mimetype")
+            for n in z.namelist():
+                if n.endswith((".xhtml", ".opf", ".xml")):
+                    parseString(z.read(n))
+        book = pymupdf.open(path)
+        self.assertIn("banana", "".join(p.get_text() for p in book))
+        self.assertEqual([t[1] for t in book.get_toc()], ["Chapter 1", "Chapter 2", "Chapter 3"])
+
+    def test_pdfa(self):
+        doc = pymupdf.open(self.one("pdfa"))
+        self.assertIn("<pdfaid:part>2", doc.get_xml_metadata().replace("pdfaid:part='2'", "<pdfaid:part>2"))
+        self.assertIn("OutputIntents", doc.xref_object(doc.pdf_catalog()))
+        self.assertIn("banana", doc[0].get_text())
+
+    def test_scans_get_a_clear_message(self):
+        doc = pymupdf.open()
+        doc.new_page().draw_rect((10, 10, 90, 90))
+        path = self.dir / "scan.pdf"
+        doc.save(path)
+        for tool in ("pdf-word", "pdf-excel", "pdf-text", "pdf-md", "pdf-epub"):
+            with self.assertRaisesRegex(ToolError, "OCR"):
+                self.run_tool(tool, path)
+
+
+if __name__ == "__main__":
+    unittest.main()

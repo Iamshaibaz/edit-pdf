@@ -1,0 +1,106 @@
+import unittest
+
+import pymupdf
+
+from core import edit
+
+from .helpers import ToolCase, picture
+
+
+class EditPage(ToolCase):
+    def page(self, rotation=0):
+        doc = pymupdf.open(self.report(pages=3))
+        doc[0].set_rotation(rotation)
+        self.doc = doc
+        return doc[0]
+
+    def seen(self, page, word):
+        """Middle of a word as it appears on the turned page."""
+        r = (page.search_for(word)[0] * page.rotation_matrix).normalize()
+        return pymupdf.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)
+
+    def save(self):
+        self.doc = pymupdf.open("pdf", self.doc.tobytes(garbage=3))
+        return self.doc[0]
+
+    def test_marks_follow_words(self):
+        for rotation in (0, 90, 270):
+            page = self.page(rotation)
+            word = self.seen(page, "banana")
+            self.assertEqual(edit.words_between(page, word, word)[0][1], "banana")
+            for kind in edit.MARKS:
+                self.assertTrue(edit.mark_text(page, kind, word, word, (1, 0.9, 0)))
+            page = self.save()
+            self.assertEqual([a.type[1] for a in page.annots()], ["Highlight", "Underline", "StrikeOut"])
+            self.assertIn(page.search_for("banana")[0].tl + (3, 4), next(page.annots()).rect)
+            self.assertEqual(edit.annot_at(page, self.seen(page, "banana"))[3], "StrikeOut")
+
+    def test_text_and_images_are_upright_on_turned_pages(self):
+        for rotation in (0, 90, 180, 270):
+            page = self.page(rotation)
+            edit.add_text(page, (300, 500), "Added", size=20, rgb=(1, 0, 0), bold=True)
+            edit.add_image(page, (400, 100, 500, 150), picture())
+            page = self.save()
+            box = page.search_for("Added")[0]
+            self.assertLess(abs(box.x0 - 300) + abs(box.y1 - 505), 8, rotation)
+            self.assertGreater(box.width, box.height)
+            self.assertTrue(any(abs(i["bbox"][0] - 400) < 1 and abs(i["bbox"][1] - 100) < 1 for i in page.get_image_info()))
+
+    def test_shapes_move_and_go(self):
+        page = self.page()
+        for n, kind in enumerate(("rect", "ellipse", "line", "arrow")):
+            edit.add_shape(page, kind, (300, 100 + n * 100), (400, 150 + n * 100), (1, 0, 0), filled=kind == "rect")
+        edit.add_ink(page, [[(450, 100), (460, 120), (480, 90)]], (0, 0, 1))
+        edit.add_note(page, (500, 500), "Remember")
+        page = self.save()
+        for point in ((350, 125), (350, 225), (350, 325), (350, 425), (465, 105), (508, 508)):
+            xref, box, movable, kind, note = edit.annot_at(page, point)
+            self.assertTrue(movable)
+            edit.move_annot(page, xref, 20, 30)
+            now = edit.annot_at(page, (point[0] + 20, point[1] + 30))
+            self.assertEqual((now[3], now[4]), (kind, note))
+            self.assertLess(abs(now[1].x0 - box.x0 - 20) + abs(now[1].y0 - box.y0 - 30), 3, kind)
+        for a in [a.xref for a in page.annots()]:
+            edit.delete_annot(page, a)
+        self.assertEqual(list(self.save().annots()), [])
+
+    def test_redact_removes_but_whiteout_covers(self):
+        page = self.page(90)
+        r = (page.search_for("banana")[0] * page.rotation_matrix).normalize()
+        edit.whiteout(page, r)
+        self.assertIn("banana", page.get_text())
+        edit.redact(page, r)
+        page = self.save()
+        self.assertNotIn("banana", page.get_text())
+        self.assertIn("with the word", page.get_text())
+        self.assertEqual(page.get_pixmap().pixel(int(r.x0 + r.width / 2), int(r.y0 + r.height / 2)), (0, 0, 0))
+
+    def test_forms(self):
+        page = self.page()
+        edit.add_field(page, "text", (300, 500, 450, 520))
+        edit.add_field(page, "text", (300, 530, 450, 550))
+        edit.add_field(page, "check", (300, 560, 316, 576))
+        page = self.save()
+        self.assertEqual([w.field_name for w in page.widgets()], ["text1", "text2", "check1"])
+        edit.fill(page, edit.widget_at(page, (310, 510)).xref, "Asha")
+        edit.fill(page, edit.widget_at(page, (308, 568)).xref, True)
+        page = self.save()
+        self.assertEqual(edit.widget_at(page, (310, 510)).field_value, "Asha")
+        self.assertNotIn(edit.widget_at(page, (308, 568)).field_value, (False, "Off", ""))
+
+    def test_crop_and_reorder(self):
+        self.page()
+        edit.crop(self.doc, [0, 1], (50, 50, 400, 500))
+        self.assertEqual([round(p.rect.width) for p in self.doc], [350, 350, 595])
+        edit.crop(self.doc, [0], (10, 10, 200, 200))
+        self.assertEqual(round(self.doc[0].rect.width), 190)
+        self.assertIn("Chapter", self.doc[0].get_text())
+        order = lambda: [p.get_text().split()[1] for p in self.doc]
+        self.assertEqual(edit.move_pages(self.doc, [0], 3), 2)
+        self.assertEqual(order(), ["2", "3", "1"])
+        self.assertEqual(edit.move_pages(self.doc, [1, 2], 0), 0)
+        self.assertEqual(order(), ["3", "1", "2"])
+
+
+if __name__ == "__main__":
+    unittest.main()

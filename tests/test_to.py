@@ -1,0 +1,177 @@
+import http.server
+import json
+import subprocess
+import threading
+import unittest
+import zipfile
+from unittest import mock
+
+import pymupdf
+from PIL import Image
+
+from core import ai, to_pdf
+from core.job import ToolError
+
+from .helpers import ToolCase, picture
+
+
+class ToPdf(ToolCase):
+    def file(self, name, data):
+        path = self.dir / name
+        path.write_bytes(data if isinstance(data, bytes) else data.encode())
+        return path
+
+    def test_images(self):
+        files = [self.file("a.png", picture()), self.file("b.jpg", picture("JPEG")), self.file("c.bmp", picture("BMP"))]
+        Image.open(files[0]).save(self.dir / "d.tiff", save_all=True, append_images=[Image.open(files[1])])
+        Image.open(files[0]).save(self.dir / "e.webp")
+        import pillow_heif
+        pillow_heif.from_pillow(Image.open(files[0])).save(self.dir / "f.heic")
+        self.file("g.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50"><rect width="50" height="50" fill="red"/></svg>')
+        doc = self.pdf("img-pdf", *files, self.dir / "d.tiff", self.dir / "e.webp", self.dir / "f.heic", self.dir / "g.svg")
+        self.assertEqual(len(doc), 8)
+        self.assertEqual(doc.extract_image(doc[1].get_images()[0][0])["image"], files[1].read_bytes())   # untouched JPEG
+        self.assertEqual(len(self.run_tool("img-pdf", *files, together=False, size="A4")), 3)
+        self.assertEqual(pymupdf.open(self.job.results[0])[0].rect.width, 842)   # wide picture, wide page
+
+    def test_phone_photo_is_upright(self):
+        im = Image.new("RGB", (200, 100), "blue")
+        exif = im.getexif()
+        exif[0x0112] = 6
+        im.save(self.dir / "photo.jpg", exif=exif)
+        r = self.pdf("img-pdf", self.dir / "photo.jpg")[0].rect
+        self.assertLess(r.width, r.height)
+
+    def test_text_files(self):
+        for name, text, want in (("a.txt", "hello <b> \u0939\u093f\n  world", "hello <b>"), ("b.md", "# Title\n\n- one\n\n|a|b|\n|-|-|\n|x|y|", "Title"),
+                                 ("c.xml", "<a>\n <b>1</b>\n</a>", "<b>1</b>"), ("d.csv", "x,y\n1,2", "x"),
+                                 ("e.eml", "From: a@b.c\nSubject: Hi there\nContent-Type: text/html\n\n<p>Body</p><img src='http://track.er/x'>", "Hi there")):
+            self.assertIn(want, "".join(p.get_text() for p in self.pdf("any-pdf", self.file(name, text))), name)
+
+    def test_office(self):
+        import docx
+        import openpyxl
+        import pptx
+        d = docx.Document()
+        d.add_paragraph("word words")
+        d.save(self.dir / "a.docx")
+        b = openpyxl.Workbook()
+        b.active["A1"] = "cell words"
+        b.save(self.dir / "b.xlsx")
+        s = pptx.Presentation()
+        s.slides.add_slide(s.slide_layouts[0]).shapes.title.text = "slide words"
+        s.save(self.dir / "c.pptx")
+        for tool, name, want in (("word-pdf", "a.docx", "word words"), ("excel-pdf", "b.xlsx", "cell words"), ("ppt-pdf", "c.pptx", "slide words")):
+            self.assertIn(want, self.pdf(tool, self.dir / name)[0].get_text())
+        with self.assertRaises(ToolError):
+            self.run_tool("ppt-pdf", self.file("bad.pptx", b"PK\x03\x04 rubbish"))
+
+    def test_zip(self):
+        path = self.dir / "bundle.zip"
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("page10.txt", "ten")
+            z.writestr("page2.txt", "two")
+            z.writestr("../../evil.txt", "evil")
+            z.writestr("skip.exe", "no")
+        doc = self.pdf("any-pdf", path, together=True)
+        self.assertEqual([p.get_text().strip() for p in doc], ["evil", "two", "ten"])
+        self.assertFalse((self.dir.parent / "evil.txt").exists())
+
+    def test_ebook(self):
+        book = self.run_tool("pdf-epub", self.report())[0]
+        self.assertIn("banana", "".join(p.get_text() for p in self.pdf("book-pdf", book)))
+
+    def test_web_page(self):
+        page = self.file("page.html", "<title>My page</title><h1>Web words</h1><script>document.body.append('from script')</script>")
+        text = self.pdf("web-pdf", page)[0].get_text()
+        self.assertIn("Web words", text)
+        self.assertIn("from script", text)
+        with self.assertRaises(ToolError):
+            self.run_tool("web-pdf", address="http://127.0.0.1:9/none")
+
+    def test_scan(self):
+        def scanner(cmd, **_):
+            Image.new("RGB", (850, 1100), "white").save(cmd[cmd.index("-o") + 1])
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        with mock.patch.object(to_pdf.subprocess, "run", scanner):
+            doc = self.pdf("scan", device="test:0", count=2, dpi="150", ocr=False)
+        self.assertEqual((len(doc), doc[0].rect.width), (2, 408))
+        with self.assertRaises(ToolError):
+            self.run_tool("scan")
+
+
+class FakeModel(http.server.BaseHTTPRequestHandler):
+    loaded, asked = True, []
+
+    def log_message(self, *_):
+        pass
+
+    def reply(self, data):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        self.reply(json.dumps({"data": [{"id": "tiny", "type": "llm", "state": "loaded" if self.loaded else "not-loaded"}]}).encode())
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.asked.append(body)
+        said = body["messages"][-1]["content"]
+        if "Translate into" in body["messages"][0]["content"]:
+            answer = said.replace("Chapter", "\u0905\u0927\u094d\u092f\u093e\u092f")
+        else:
+            answer = "It is about fruit (page 1)."
+        for piece in ("<think>hmm", "</think>", answer[:5], answer[5:]):
+            self.wfile.write(b"" if piece != "<think>hmm" else b"HTTP/1.0 200 OK\r\n\r\n")
+            self.wfile.write(f"data: {json.dumps({'choices': [{'delta': {'content': piece}}]})}\n\n".encode())
+        self.wfile.write(b"data: [DONE]\n\n")
+
+
+class Ai(ToolCase):
+    def setUp(self):
+        super().setUp()
+        FakeModel.loaded, FakeModel.asked = True, []
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeModel)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+    def test_summary_and_chat(self):
+        seen = []
+        self.assertEqual(ai.summary(["about fruit"], self.url, seen.append), "It is about fruit (page 1).")
+        self.assertNotIn("think", "".join(seen))
+        ai.summary(["x " * 9000, "y " * 9000], self.url)
+        pages = ["nothing here " * 900, "the invoice total is 42 " * 5, "more filler " * 900]
+        ai.answer(pages, [], "What is the invoice total?", self.url)
+        self.assertIn("total is 42", FakeModel.asked[-1]["messages"][0]["content"])
+
+    def test_never_loads_a_model(self):
+        FakeModel.loaded = False
+        with self.assertRaisesRegex(ToolError, "no model is loaded"):
+            ai.summary(["text"], self.url)
+        self.assertEqual(FakeModel.asked, [])
+        with self.assertRaisesRegex(ToolError, "Start LM Studio"):
+            ai.loaded_model("http://127.0.0.1:9")
+
+    def test_translate_keeps_layout(self):
+        doc = self.pdf("translate", self.report(pages=1), language="Hindi", server=self.url)
+        text = doc[0].get_text()
+        self.assertNotIn("Chapter", text)
+        self.assertIn("banana", text)
+        self.assertTrue(doc[0].get_images() and doc[0].get_drawings())
+        self.assertLess(abs(doc[0].search_for("banana")[0].y0 - 120), 14)
+
+    def test_table_cells_are_translated_one_by_one(self):
+        doc = pymupdf.open()
+        doc.new_page().insert_htmlbox((50, 50, 400, 200), "<table><tr><td>Month name</td><td>Bugs found</td></tr></table>",
+                                      css="td{border:1px solid;padding:4px 30px}")
+        doc.save(self.dir / "t.pdf")
+        page = pymupdf.open(self.dir / "t.pdf")[0]
+        for text in ai._pieces([ln for b in page.get_text("dict")["blocks"] for ln in b["lines"]]):
+            self.assertIn(text[1].strip(), ("Month name", "Bugs found"))
+
+
+if __name__ == "__main__":
+    unittest.main()

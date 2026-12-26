@@ -1,0 +1,260 @@
+"""Read a page as a document flows: paragraphs, tables and pictures, in reading order.
+
+Word, Markdown, HTML and e-book export all build on this.
+"""
+import re
+from dataclasses import dataclass, field
+from statistics import median
+
+import pymupdf
+
+from .draw import upright
+
+BULLET = re.compile(r"^\s*([\u2022\u25cf\u25aa\u25e6\u2023\u2043\uf0b7\u00b7]|[-\u2013*](?=\s)|\(?\d{1,2}[.)](?=\s)|\(?[a-zA-Z][.)](?=\s))\s*")
+
+
+@dataclass
+class Run:
+    text: str
+    size: float = 11
+    bold: bool = False
+    italic: bool = False
+    color: int = 0
+    font: str = ""
+    link: str = ""
+
+
+@dataclass
+class Para:
+    runs: list
+    box: pymupdf.Rect
+    align: str = "left"
+    indent: float = 0
+    tabs: list = field(default_factory=list)
+    heading: int = 0
+
+    @property
+    def text(self):
+        return "".join(r.text for r in self.runs)
+
+    @property
+    def size(self):
+        return max((r.size for r in self.runs if r.text.strip()), default=11)
+
+
+@dataclass
+class Table:
+    rows: list
+    box: pymupdf.Rect
+    widths: list = field(default_factory=list)
+
+
+@dataclass
+class Picture:
+    data: bytes
+    ext: str
+    box: pymupdf.Rect
+
+
+def font_name(name):
+    name = re.split("[,-]", name.split("+")[-1])[0]
+    return re.sub("(?<=[a-z])(?=[A-Z])", " ", re.sub("(PS)?(MT)?$", "", name))
+
+
+def _runs(line, links):
+    runs = []
+    for s in line["spans"]:
+        text = s["text"].replace("\xad", "-").replace("\xa0", " ")
+        middle = pymupdf.Point((s["bbox"][0] + s["bbox"][2]) / 2, (s["bbox"][1] + s["bbox"][3]) / 2)
+        run = Run(text, round(s["size"] * 2) / 2, bool(s["flags"] & 16) or "bold" in s["font"].lower(),
+                  bool(s["flags"] & 2), s["color"], font_name(s["font"]),
+                  next((uri for box, uri in links if middle in box), ""))
+        _add(runs, run)
+    return runs
+
+
+def _add(runs, run):
+    last = runs[-1] if runs else None
+    if last and (last.size, last.bold, last.italic, last.color, last.font, last.link) == \
+            (run.size, run.bold, run.italic, run.color, run.font, run.link):
+        last.text += run.text
+    else:
+        runs.append(run)
+
+
+def read_tables(page):
+    """Tables with drawn borders. Guessing at borderless ones garbles normal text."""
+    if not page.get_drawings():
+        return []
+    found = []
+    for t in page.find_tables().tables:
+        rows = [[(c or "").strip() for c in row] for row in t.extract()]
+        rows = [r for r in rows if any(r)]   # doubled lines look like extra, empty cells
+        used = [n for n in range(t.col_count) if any(r[n] for r in rows)]
+        rows = [[r[n] for n in used] for r in rows]
+        if len(used) > 1 and len(rows) > 1:
+            box = pymupdf.Rect(t.bbox)
+            lefts = [min((r.cells[n][0] for r in t.rows if r.cells[n]), default=None) for n in used]
+            ends = lefts[1:] + [box.x1]
+            good = all(a is not None and b is not None and b - a > 5 for a, b in zip(lefts, ends))
+            found.append(Table(rows, box, [b - a for a, b in zip(lefts, ends)] if good else []))
+    return found
+
+
+def read_page(page, pictures=True):
+    """Everything on the page as a list of Para, Table and Picture."""
+    upright(page)
+    links = [(pymupdf.Rect(k["from"]), k["uri"]) for k in page.get_links() if k.get("uri")]
+    items = list(read_tables(page))
+    boxes = [t.box for t in items]
+    data = page.get_text("dict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_PRESERVE_IMAGES
+                         | pymupdf.TEXT_MEDIABOX_CLIP)
+    blocks = data["blocks"]
+    texts = [b for b in blocks if b["type"] == 0]
+    left = min((b["bbox"][0] for b in texts), default=0)
+    right = max((b["bbox"][2] for b in texts), default=page.rect.width)
+    for b in blocks:
+        box = pymupdf.Rect(b["bbox"])
+        middle = pymupdf.Point((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2)
+        if any(middle in t for t in boxes):
+            continue
+        if b["type"] == 1:
+            if pictures and box.width > 8 and box.height > 8 and b["image"]:
+                items.append(Picture(b["image"], b["ext"], box))
+            continue
+        items += _paragraphs(b, left, right, links)
+    items.sort(key=lambda i: (round(i.box.y0), i.box.x0) if not _columns(texts, page.rect.width)
+               else (i.box.x0 > page.rect.width / 2 - 5, round(i.box.y0)))
+    return _join_rows(items, left)
+
+
+def _columns(texts, width):
+    """Two columns: plenty of blocks on both halves and hardly any crossing the middle."""
+    mid = width / 2
+    l = sum(b["bbox"][2] <= mid + 5 and len(b["lines"]) > 2 for b in texts)
+    r = sum(b["bbox"][0] >= mid - 5 and len(b["lines"]) > 2 for b in texts)
+    cross = sum(b["bbox"][0] < mid - 20 and b["bbox"][2] > mid + 20 for b in texts)
+    return l >= 2 and r >= 2 and cross <= 1
+
+
+def _paragraphs(block, left, right, links):
+    rows = []   # lines printed on the same height belong together, tabs between them
+    for line in block["lines"]:
+        if not "".join(s["text"] for s in line["spans"]).strip():
+            continue
+        box = pymupdf.Rect(line["bbox"])
+        if rows and abs(rows[-1][0].y1 - box.y1) < 0.35 * box.height and box.x0 >= rows[-1][0].x1 - 1:
+            rows[-1][1].append((box, _runs(line, links)))
+            rows[-1][0] |= box
+        else:
+            rows.append([pymupdf.Rect(box), [(box, _runs(line, links))]])
+    paras, width = [], max((r[0].x1 for r in rows), default=0)
+    for box, parts in rows:
+        runs, tabs = list(parts[0][1]), []
+        for before, part in zip(parts, parts[1:]):
+            if part[0].x0 - before[0].x1 > 1.2 * part[1][0].size:
+                runs.append(Run("\t", part[1][0].size))
+                tabs.append(part[0].x0 - left)
+            elif not runs[-1].text.endswith(" "):
+                runs[-1].text += " "
+            for r in part[1]:
+                _add(runs, r)
+        text = "".join(r.text for r in runs)
+        last = paras[-1] if paras else None
+        # The line above ran to the edge, so this one carries on the same sentence.
+        first_word = text.split(maxsplit=1)[0] if text.split() else ""
+        room = width - last.box.x1 if last else 0
+        if last and not tabs and not last.tabs and not BULLET.match(text) \
+                and abs(last.size - max(r.size for r in runs)) < 1 \
+                and last.runs[-1].bold == runs[0].bold \
+                and room < len(first_word) * 0.55 * last.size + 2:
+            tail = last.runs[-1]
+            if re.search(r"[a-z]-$", tail.text) and text[:1].islower():
+                tail.text = tail.text[:-1]
+            elif not tail.text.endswith(" "):
+                tail.text += " "
+            for r in runs:
+                _add(last.runs, r)
+            last.box = pymupdf.Rect(last.box.x0, last.box.y0, width, box.y1)
+        else:
+            paras.append(Para(runs, pymupdf.Rect(box), tabs=tabs))
+    for p in paras:
+        gap_l, gap_r = p.box.x0 - left, right - p.box.x1
+        if gap_l > 20 and abs(gap_l - gap_r) < 6:
+            p.align = "center"
+        elif gap_l > 0.4 * (right - left) and gap_r < 3:
+            p.align = "right"
+        else:
+            p.indent = max(0, gap_l)
+    return paras
+
+
+def _join_rows(items, left):
+    """A bullet or a right-hand date is often a block of its own beside its text."""
+    out = []
+    for item in items:
+        last = out[-1] if out else None
+        if isinstance(item, Para) and isinstance(last, Para) and item.box.x0 >= last.box.x1 - 1 \
+                and abs(item.box.y0 - last.box.y0) < 0.4 * item.size and not last.box.height > 2.5 * last.size:
+            gap = item.box.x0 - last.box.x1
+            if BULLET.fullmatch(last.text + " ") or gap < item.size:
+                last.runs[-1].text = last.runs[-1].text.rstrip() + " "
+            else:
+                last.runs.append(Run("\t", item.size))
+                last.tabs.append(item.box.x0 - left)
+            last.align, last.indent = "left", max(0, last.box.x0 - left)
+            last.runs += item.runs
+            last.box |= item.box
+        else:
+            out.append(item)
+    return out
+
+
+def mark_headings(pages):
+    """Decide headings from sizes across the whole document."""
+    paras = [i for items in pages for i in items if isinstance(i, Para) and i.text.strip()]
+    if not paras:
+        return
+    sizes = [p.size for p in paras for _ in range(max(1, len(p.text) // 20))]
+    body = median(sizes)
+    steps = sorted({p.size for p in paras if p.size > body * 1.15 and len(p.text) < 160}, reverse=True)
+    for p in paras:
+        if p.size in steps and not BULLET.match(p.text):
+            p.heading = min(steps.index(p.size) + 1, 4)
+
+
+def table_rows(page):
+    """The page as spreadsheet rows: real tables, else text lined up in columns."""
+    upright(page)
+    tables = read_tables(page)
+    if tables:
+        return [t.rows for t in tables]
+    lines = {}
+    for x0, y0, x1, y1, word, *_ in sorted(page.get_text("words"), key=lambda w: (w[3], w[0])):
+        key = next((k for k in lines if abs(k - y1) < 0.4 * (y1 - y0)), y1)
+        lines.setdefault(key, []).append((x0, x1, word, y1 - y0))
+    cells = []
+    for y in sorted(lines):
+        row = []
+        for x0, x1, word, h in sorted(lines[y]):
+            if row and x0 - row[-1][1] < 0.6 * h:
+                row[-1] = (row[-1][0], x1, row[-1][2] + " " + word)
+            else:
+                row.append((x0, x1, word))
+        cells.append(row)
+    # Columns are the gaps no cell of a multi-cell row reaches into.
+    spans = sorted((c[0], c[1]) for row in cells if len(row) > 1 for c in row)
+    columns = []
+    for a, b in spans:
+        if columns and a < columns[-1][1] + 1:
+            columns[-1][1] = max(columns[-1][1], b)
+        else:
+            columns.append([a, b])
+    rows = []
+    for row in cells:
+        out = [""] * max(1, len(columns))
+        for x0, _, text in row:
+            k = max((n for n, c in enumerate(columns) if x0 >= c[0] - 2), default=0)
+            out[k] = (out[k] + " " + text).strip()
+        rows.append(out)
+    return [rows] if rows else []

@@ -1,0 +1,446 @@
+"""Drives the real window with a pretend mouse and keyboard."""
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+_home = tempfile.TemporaryDirectory(prefix="edit-pdf-ui-")
+os.environ["XDG_CONFIG_HOME"] = os.environ["XDG_DATA_HOME"] = _home.name   # never touch real settings
+
+import pymupdf
+from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QTimer
+from PySide6.QtGui import QDropEvent
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
+
+from core.registry import TOOLS
+from ui import theme
+from ui.window import Window
+
+from .helpers import ToolCase, picture
+
+app = QApplication.instance() or QApplication([])
+app.setOrganizationName("edit-pdf-test")
+app.setApplicationName("edit-pdf-test")
+app.setStyle("Fusion")
+theme.apply(app, dark=False)
+
+
+def wait(done, seconds=8):
+    end = time.time() + seconds
+    while not done():
+        if time.time() > end:
+            raise AssertionError("waited too long")
+        QTest.qWait(15)
+
+
+class Ui(ToolCase):
+    def setUp(self):
+        super().setUp()
+        self.w = Window()
+        self.w.resize(1400, 900)
+        self.w.show()
+        self.w.activateWindow()
+        QTest.qWaitForWindowActive(self.w)
+        self.e, self.c = self.w.editor, self.w.editor.canvas
+        self.errors = []
+        hook = mock.patch("sys.excepthook", lambda *a: self.errors.append(a))
+        hook.start()
+        self.addCleanup(hook.stop)
+        self.addCleanup(self.close)
+
+    def close(self):
+        if self.e.file:
+            self.e.file._saved = self.e.file._state
+        self.w.close()
+        self.w.deleteLater()
+        QTest.qWait(1)
+        self.assertEqual(self.errors, [])
+
+    def open(self, pages=3, **save):
+        self.path = self.report(pages=pages, **save)
+        self.w.open_path(self.path)
+        self.settle()
+
+    def settle(self):
+        QTest.qWait(30)
+        wait(lambda: self.c.goal is None and not self.c.draw_timer.isActive() and not self.c.sharpen.isActive())
+
+    def doc(self):
+        return self.e.file.doc
+
+    def view(self, n, x, y):
+        """View position of a point on page n, scrolled into sight first."""
+        item = self.c.items_[n]
+        self.c.scroll_to((item.y() + y) * self.c.transform().m22() - 300, smooth=False)
+        return self.c.mapFromScene(item.pos() + QPointF(x, y))
+
+    def click(self, n, x, y):
+        at = self.view(n, x, y)
+        QTest.mouseMove(self.c.viewport(), at)
+        QTest.mouseClick(self.c.viewport(), Qt.LeftButton, Qt.NoModifier, at)
+
+    def drag(self, n, a, b):
+        start = self.view(n, *a)
+        end = self.c.mapFromScene(self.c.items_[n].pos() + QPointF(*b))
+        v = self.c.viewport()
+        QTest.mousePress(v, Qt.LeftButton, Qt.NoModifier, start)
+        for k in (1, 2, 3):
+            QTest.mouseMove(v, start + (end - start) * k / 3)
+        QTest.mouseRelease(v, Qt.LeftButton, Qt.NoModifier, end)
+
+    def key(self, key, mod=Qt.NoModifier):
+        QTest.keyClick(self.w.focusWidget() or self.c, key, mod)
+
+    def spot(self, word, n=0):
+        r = self.doc()[n].search_for(word)[0]
+        return (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2
+
+    # ---- editor ----
+    def test_edit_text_in_place(self):
+        self.open()
+        self.key(Qt.Key_X)
+        self.assertEqual(self.c.tool, "edit")
+        self.click(1, *self.spot("Chapter", 1))
+        self.assertEqual(self.c.box.text(), "Chapter 2")
+        self.c.box.selectAll()
+        QTest.keyClicks(self.c.box, "Results rex")   # letters that are also shortcuts
+        self.key(Qt.Key_Return)
+        self.assertIn("Results rex", self.doc()[1].get_text())
+        self.assertTrue(self.e.save_button.isEnabled())
+        self.click(1, *self.spot("Results", 1))
+        QTest.keyClicks(self.c.box, "zzz")
+        self.key(Qt.Key_Escape)
+        self.assertNotIn("zzz", self.doc()[1].get_text())
+        self.click(0, *self.spot("Chapter", 0))
+        self.c.box.setText("Clicked away")
+        self.click(0, 450, 600)
+        self.assertIn("Clicked away", self.doc()[0].get_text())
+        self.key(Qt.Key_Z, Qt.ControlModifier)
+        self.assertIn("Chapter 1", self.doc()[0].get_text())
+        self.key(Qt.Key_Z, Qt.ControlModifier | Qt.ShiftModifier)
+        self.assertIn("Clicked away", self.doc()[0].get_text())
+        self.c.box and self.fail("still typing")
+        self.key(Qt.Key_S, Qt.ControlModifier)
+        self.assertIn("Results rex", pymupdf.open(self.path)[1].get_text())
+        self.assertFalse(self.e.file.dirty)
+
+    def test_saving_while_typing_keeps_the_words(self):
+        self.open()
+        self.e.set_tool("edit")
+        self.click(0, *self.spot("Chapter"))
+        self.c.box.setText("Half typed")
+        self.e.save()
+        self.assertIn("Half typed", pymupdf.open(self.path)[0].get_text())
+
+    def test_add_text_shapes_and_marks(self):
+        self.open()
+        self.e.set_tool("text")
+        self.c.look.update(size=20, bold=True)
+        self.click(0, 300, 500)
+        QTest.keyClicks(self.c.box, "New words")
+        self.click(0, 100, 700)
+        self.assertLess(abs(self.doc()[0].search_for("New words")[0].x0 - 300), 4)
+        self.assertIsNone(self.c.box)
+        self.e.set_tool("highlight")
+        x, y = self.spot("banana")
+        self.drag(0, (x - 60, y), (x + 60, y))
+        for tool, a in (("rect", 520), ("ellipse", 560), ("line", 600), ("arrow", 640), ("draw", 680)):
+            self.c.set_tool(tool)
+            self.drag(0, (300, a), (380, a + 25))
+        self.assertEqual([a.type[1] for a in self.doc()[0].annots()], ["Highlight", "Square", "Circle", "Line", "Line", "Ink"])
+        self.e.set_tool("select")
+        self.click(0, 340, 532)
+        self.assertEqual(self.c.annot[3], "Square")
+        self.drag(0, (340, 532), (340, 480))
+        self.assertLess(self.c.annot[1].y0, 480)
+        self.key(Qt.Key_Delete)
+        self.assertEqual(len(list(self.doc()[0].annots())), 5)
+        self.assertEqual(len(self.doc()), 3)
+
+    def test_notes(self):
+        self.open()
+        self.e.set_tool("note")
+        self.click(0, 400, 600)
+        QTest.keyClicks(self.c.box, "Check this")
+        self.click(0, 100, 700)
+        self.e.set_tool("select")
+        QTest.mouseDClick(self.c.viewport(), Qt.LeftButton, Qt.NoModifier, self.view(0, 408, 608))
+        self.click(0, 408, 608)
+        QTest.mouseDClick(self.c.viewport(), Qt.LeftButton, Qt.NoModifier, self.view(0, 408, 608))
+        self.assertEqual(self.c.box.toPlainText(), "Check this")
+        self.c.box.setPlainText("Done")
+        self.click(0, 100, 700)
+        self.assertEqual(next(self.doc()[0].annots()).info["content"], "Done")
+
+    def test_select_copy_and_find(self):
+        self.open()
+        x, y = self.spot("banana")
+        self.drag(0, (x, y), (x + 1, y + 0.5))
+        self.drag(0, (x - 40, y), (x + 5, y))
+        self.key(Qt.Key_C, Qt.ControlModifier)
+        self.assertIn("banana", app.clipboard().text())
+        self.key(Qt.Key_F, Qt.ControlModifier)
+        QTest.keyClicks(self.e.find_text, "banana")
+        self.key(Qt.Key_Return)
+        self.assertEqual(self.e.found.text(), "1 of 3")
+        self.key(Qt.Key_Return)
+        self.settle()
+        self.assertEqual((self.e.found.text(), self.c.current), ("2 of 3", 1))
+        self.key(Qt.Key_Escape)
+        self.assertTrue(self.e.findbar.isHidden())
+
+    def test_cover_redact_crop(self):
+        self.open()
+        r = self.doc()[0].search_for("banana")[0]
+        self.e.set_tool("whiteout")
+        self.drag(0, (r.x0, r.y0 + 2), (r.x1, r.y1 - 2))
+        self.assertIn("banana", self.doc()[0].get_text())
+        self.e.set_tool("redact")
+        self.drag(0, (r.x0, r.y0 + 2), (r.x1, r.y1 - 2))
+        self.assertNotIn("banana", self.doc()[0].get_text())
+        self.e.set_tool("crop")
+        self.assertFalse(self.e.crop_all.isEnabled())
+        self.drag(0, (50, 60), (400, 300))
+        self.assertTrue(self.e.crop_all.isEnabled())
+        self.e.crop_all.click()
+        self.assertEqual({round(p.rect.width) for p in self.doc()}, {350})
+
+    def test_forms(self):
+        self.open()
+        self.e.set_tool("text-field")
+        self.drag(0, (300, 500), (450, 520))
+        self.c.set_tool("check-field")
+        self.click(0, 300, 560)
+        self.e.set_tool("select")
+        self.click(0, 370, 510)
+        QTest.keyClicks(self.c.box, "Asha")
+        self.key(Qt.Key_Return)
+        self.click(0, 307, 567)
+        self.assertEqual([w.field_value for w in self.doc()[0].widgets()][0], "Asha")
+        self.assertNotIn([w.field_value for w in self.doc()[0].widgets()][1], (False, "Off"))
+
+    def test_place_picture_and_signature(self):
+        self.open()
+        photo = self.dir / "p.png"
+        photo.write_bytes(picture())
+        with mock.patch.object(QFileDialog, "getOpenFileName", lambda *a: (str(photo), "")):
+            self.e.set_tool("image")
+        self.click(1, 300, 600)
+        before = self.c.placer.rect.center()
+        a = self.c.mapFromScene(before)
+        QTest.mousePress(self.c.viewport(), Qt.LeftButton, Qt.NoModifier, a)
+        QTest.mouseMove(self.c.viewport(), a + QPoint(40, 30))
+        QTest.mouseRelease(self.c.viewport(), Qt.LeftButton, Qt.NoModifier, a + QPoint(40, 30))
+        self.assertGreater(self.c.placer.rect.center().x(), before.x() + 20)
+        self.key(Qt.Key_Return)
+        self.assertEqual(len(self.doc()[1].get_images()), 2)
+        self.assertEqual(self.c.tool, "select")
+
+        from ui.sign import SignDialog
+
+        def draw():
+            d = app.activeModalWidget()
+            QTest.mousePress(d.pad, Qt.LeftButton, Qt.NoModifier, QPoint(100, 100))
+            for x in range(110, 300, 10):
+                QTest.mouseMove(d.pad, QPoint(x, 100 + x % 30))
+            QTest.mouseRelease(d.pad, Qt.LeftButton, Qt.NoModifier, QPoint(300, 100))
+            d.use()
+        QTimer.singleShot(80, draw)
+        self.e.set_tool("sign")
+        self.click(2, 300, 700)
+        self.key(Qt.Key_Return)
+        self.assertEqual(len(self.doc()[2].get_images()), 2)
+        # Paper around a photographed signature disappears.
+        dialog = SignDialog()
+        from PIL import Image, ImageDraw
+        im = Image.new("RGB", (600, 300), (225, 220, 210))
+        ImageDraw.Draw(im).line((100, 150, 500, 170), (20, 20, 90), 6)
+        im.save(self.dir / "sig.jpg")
+        dialog.photo.load(str(self.dir / "sig.jpg"))
+        got = dialog.photo.image()
+        self.assertEqual(got.pixelColor(2, 2).alpha(), 0)
+        self.assertLess(got.height(), 80)
+        dialog.typed.text.setText("Asha")
+        self.assertIsNotNone(dialog.typed.image())
+
+    # ---- pages ----
+    def names(self):
+        return [p.get_text().split()[1] if p.get_text() else "-" for p in self.doc()]
+
+    def test_page_overview(self):
+        self.open(5)
+        g = self.e.grid
+        g.choose([0, 1])
+        g.moved.emit([0, 1], 4)
+        self.assertEqual(self.names(), ["3", "4", "1", "2", "5"])
+        self.assertEqual(g.pages(), [2, 3])
+        self.e.duplicate()
+        self.assertEqual(self.names(), ["3", "4", "1", "2", "1", "2", "5"])
+        g.choose([4, 5])
+        g.setFocus()
+        self.key(Qt.Key_Delete)
+        self.assertEqual(self.names(), ["3", "4", "1", "2", "5"])
+        g.choose([1])
+        self.e.insert_blank()
+        self.assertEqual(self.names(), ["3", "4", "-", "1", "2", "5"])
+        g.choose([0])
+        g.setFocus()
+        self.e.rotate(90)
+        self.assertEqual([p.rotation for p in self.doc()][:2], [90, 0])
+        photo = self.dir / "p.jpg"
+        photo.write_bytes(picture("JPEG"))
+        g.choose([5])
+        self.e.insert_from(str(photo))
+        self.assertEqual(len(self.doc()), 7)
+        with mock.patch.object(QFileDialog, "getSaveFileName", lambda *a: (str(self.dir / "some.pdf"), "")):
+            g.choose([0, 3])
+            self.e.extract()
+        self.assertEqual(len(pymupdf.open(self.dir / "some.pdf")), 2)
+        for _ in range(6):
+            self.e.undo()
+        self.assertEqual(self.names(), ["1", "2", "3", "4", "5"])
+        self.assertFalse(self.e.file.dirty)
+
+    def test_drop_between_pages(self):
+        self.open(4)
+        self.e.organize(True)
+        QTest.qWait(30)
+        g = self.e.grid
+        g.choose([0])
+        cell = g.cell(2)
+        g.dropEvent(QDropEvent(QPointF(cell.right() - 5, cell.center().y()), Qt.MoveAction, QMimeData(), Qt.LeftButton, Qt.NoModifier))
+        QTest.qWait(30)
+        self.assertEqual(self.names(), ["2", "3", "1", "4"])
+        self.e.organize(False)
+
+    def test_scrolling_and_zoom(self):
+        self.open(6)
+        self.assertIsNotNone(self.c.items_[0].pixmap)
+        self.c.go_to(4)
+        self.settle()
+        self.assertEqual((self.c.current, self.e.number.value(), self.e.grid.current), (4, 5, 4))
+        self.assertIsNotNone(self.c.items_[4].pixmap)
+        self.c.set_zoom(2)
+        self.settle()
+        sharp = self.c.items_[self.c.current].pixmap.width()
+        self.assertAlmostEqual(sharp, 595 * 2 * 96 / 72 * self.c.devicePixelRatioF(), delta=3)
+        self.assertEqual(self.e.percent.text(), "200%")
+        self.assertEqual(self.c.current, 4)
+
+    # ---- files ----
+    def test_locked_file(self):
+        answers = iter([("wrong", True), ("pw", True)])
+        with mock.patch.object(QInputDialog, "getText", lambda *a, **k: next(answers)):
+            self.open(encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="pw", owner_pw="boss")
+        self.e.set_tool("edit")
+        self.click(0, *self.spot("Chapter"))
+        self.c.box.setText("Secret chapter")
+        self.key(Qt.Key_Return)
+        self.e.save()
+        doc = pymupdf.open(self.path)
+        self.assertTrue(doc.needs_pass and doc.authenticate("pw"))
+        self.assertIn("Secret chapter", doc[0].get_text())
+        self.e.undo()
+        self.assertIn("Chapter 1", self.doc()[0].get_text())
+
+    def test_unsaved_changes_are_asked_about(self):
+        self.open()
+        self.e.rotate(90)
+        with mock.patch.object(QMessageBox, "exec", lambda *_: QMessageBox.Cancel):
+            self.w.go_home()
+            self.assertIs(self.w.stack.currentWidget(), self.e)
+        with mock.patch.object(QMessageBox, "exec", lambda *_: QMessageBox.Discard):
+            self.w.go_home()
+        self.assertIs(self.w.stack.currentWidget(), self.w.home)
+        self.assertEqual(pymupdf.open(self.path)[0].rotation, 0)
+        self.assertEqual(self.w.recent()[0], str(self.path))
+
+    def test_broken_file(self):
+        bad = self.dir / "bad.pdf"
+        bad.write_bytes(b"nope")
+        self.w.open_path(bad)
+        self.assertIn("could not be opened", self.w.toast.text.text())
+        self.assertIsNone(self.e.file)
+
+    # ---- tools ----
+    def test_every_tool_screen_opens(self):
+        with mock.patch("core.to_pdf.scanners", lambda: [("x", "Test scanner")]):
+            for t in (t for t in TOOLS if t.run):
+                self.w.open_tool(t.id)
+                self.assertEqual(set(self.w.tools.values()), {o.key for o in t.options}, t.id)
+                self.assertEqual(self.w.tools.go.isEnabled(), not t.files, t.id)
+
+    def test_run_a_tool(self):
+        a, b = self.report("a.pdf", 2), self.report("b.pdf", 1)
+        t = self.w.tools
+        self.w.take_files([str(a), str(b)])
+        self.assertEqual(t.tool.id, "merge")
+        t.shift(b, -1)
+        t.go.click()
+        wait(lambda: t.process is None)
+        self.assertEqual(t.left.currentIndex(), 2)
+        self.assertEqual(len(pymupdf.open(self.dir / "Merged.pdf")), 3)
+        self.w.open_path(self.dir / "Merged.pdf")
+        self.assertIs(self.w.stack.currentWidget(), self.e)
+
+    def test_tool_asks_for_password(self):
+        path = self.report("lock.pdf", encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="pw", owner_pw="pw")
+        t = self.w.tools
+        self.w.open_tool("unlock", [path])
+        with mock.patch.object(QInputDialog, "getText", lambda *a, **k: ("pw", True)):
+            t.run()
+            wait(lambda: t.left.currentIndex() == 2)
+        self.assertFalse(pymupdf.open(self.dir / "lock - unlocked.pdf").needs_pass)
+
+    def test_cancel_and_errors(self):
+        path = self.report()
+        t = self.w.tools
+        self.w.open_tool("remove", [path])
+        t.run()
+        wait(lambda: t.process is None)
+        self.assertTrue(t.failed)
+        t._again()
+        self.assertEqual(t.files, [path])
+        self.w.open_tool("pdf-word", [path])
+        t.run()
+        scratch = Path(t.temp.name)
+        t.cancel()
+        self.assertEqual((t.left.currentIndex(), t.process, scratch.exists()), (0, None, False))
+
+    def test_search_tools(self):
+        h = self.w.home
+        for word, first in (("shrink", None), ("smaller", "compress"), ("password", "protect"), ("jpg", "img-pdf"), ("combine", "merge")):
+            h.search.setText(word)
+            seen = [c.tool.id for _, _, cards in h.sections.values() for c in cards if not c.isHidden()]
+            if first:
+                self.assertIn(first, seen)
+
+    def test_theme_switch(self):
+        self.open()
+        for dark in (True, False):
+            with mock.patch.object(theme, "is_dark", lambda d=dark: d):
+                self.w.recolor()
+            QTest.qWait(10)
+        self.assertEqual(theme.C["bg"], theme.LIGHT["bg"])
+
+    def test_assistant(self):
+        self.open()
+        a = self.e.assistant
+        self.e.show_assistant(True)
+        with mock.patch("core.ai.answer", lambda pages, history, q, server, text, stop: f"{len(pages)} pages, {q}"):
+            a.input.setText("How long?")
+            a.ask()
+            wait(lambda: a.stop_ is None)
+        self.assertEqual(a.reply.text(), "3 pages, How long?")
+        with mock.patch("ui.assistant.Assistant.server", lambda _: "http://127.0.0.1:9"):
+            a.summarize()
+            wait(lambda: a.stop_ is None)
+        self.assertIn("LM Studio", a.reply.text())
+
+
+if __name__ == "__main__":
+    unittest.main()

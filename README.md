@@ -1,36 +1,58 @@
 # Edit-PDF
 
-A small PDF editor for Linux. Built with Python, PySide6 (Qt 6) and PyMuPDF.
+A PDF editor and toolbox for Linux: edit the text in a PDF, sign, merge, split, compress, convert and more. Everything runs on your computer; files are never uploaded.
 
-## Features
+Built with Python, PySide6 (Qt 6) and PyMuPDF. Follows the desktop's light or dark mode.
 
-- **View**: page thumbnails on the left, zoom with +/- or Ctrl+wheel, F fits to width
-- **Edit text**: pick the Edit text tool (X), point at a line until a blue box appears, click it and change the words. Leave it empty to delete the line
-- **Add text**: pick the Add text tool (T), click where it should go, type
-- **Highlight**: drag a yellow box over an area (L)
-- **Erase area**: drag a box to remove everything inside it, text included (E)
-- **Pages**: rotate (R), move up/down (Ctrl+Up/Down), delete (Delete), insert pages from another PDF (Ctrl+I)
-- **Undo**: Ctrl+Z, up to 30 steps
-- **Save**: Ctrl+S or Ctrl+Shift+S; password-protected PDFs ask for the password
+## Editor
 
-### Limits of Edit text
+Continuous pages, smooth zoom (Ctrl+wheel), find (Ctrl+F), undo and redo, and a page overview to drag pages around in.
 
-- It edits one line at a time; paragraphs don't re-flow. A line that gets too long is shrunk to fit
-- The PDF's own font is reused when it holds every letter needed, otherwise a similar installed font (needs `fc-match`, part of fontconfig)
-- Scanned pages, form fields, signature boxes, and languages with joining letters (Hindi, Telugu, Arabic...) can't be edited
-- Underlines are drawn separately in a PDF, so they keep their old length
-- Edited words are stored after the rest of the page, so programs that copy out all the text may list them last
+| Tool | Key | |
+|---|---|---|
+| Select | V | Select text, move or delete notes and shapes, fill in forms |
+| Edit text | X | Click a line and change its words, right on the page |
+| Add text, Picture, Sign | T, I, S | Signatures can be drawn, typed or taken from a photo |
+| Highlight, Draw, Shapes, Note | L, D, B, N | Also underline, strike out, boxes, circles, lines, arrows |
+| Cover, Redact | W, E | Cover paints over; Redact removes what is below from the file |
+| Crop, Form | C, F | Crop one or all pages; add text fields and tick boxes |
+
+A PDF with a password keeps it when saved.
+
+## Tools
+
+- **Organize**: merge, split, organize, remove, extract and rotate pages, scan, blank PDF
+- **Optimize**: compress, OCR, repair, grayscale, flatten, resize pages
+- **Convert to PDF**: pictures (also HEIC, SVG), Word, PowerPoint, Excel, web pages, e-books, text, Markdown, e-mail, ZIP and more
+- **Convert from PDF**: Word, ODT, RTF, PowerPoint, Excel, CSV, pictures, text, Markdown, HTML, EPUB, PDF/A, extract images
+- **Edit**: watermark, page numbers, header and footer, crop, details
+- **Security**: protect, unlock (with the password), redact words, remove metadata, compare
+- **AI**: summarize, chat, translate. These use a model already loaded in LM Studio (or a compatible server) on this computer; the app never loads one itself
+
+New files are saved next to the original. Existing files are never replaced.
+
+## Limits
+
+- Edit text works one line at a time; paragraphs don't re-flow, and a line that gets too long is shrunk. A similar font is used when the PDF's own lacks a letter. Underlines keep their length
+- Text in Hindi, Telugu, Arabic and other joining scripts can be added but not edited
+- An edited line is stored after the rest of the page, so programs that copy out all the text may list it last
+- PDF to Word and Excel rebuild the layout; complicated pages need some tidying
+- Not supported: DWG, DjVu, CHM and CBR files, MOBI output, sending a PDF to others for signing
 
 ## Install
 
 ```bash
 python3 -m venv --system-site-packages .venv
 .venv/bin/pip install -r requirements.txt
-./edit-pdf [file.pdf]
+./edit-pdf [file.pdf ...]
 ```
 
-## Test
+Some tools use programs from your distribution: LibreOffice (Office files), Ghostscript (PDF/A, repair), `tesseract-langpack-eng` or other language packs (OCR), `scanimage` (scanning), fontconfig (matching fonts).
+
+## Code
+
+`core/` does the PDF work and knows nothing about windows. `core/registry.py` lists every tool with its options, and `core/worker.py` runs one in its own process. `ui/` is the window.
 
 ```bash
-.venv/bin/python -m unittest
+./run-tests
 ```

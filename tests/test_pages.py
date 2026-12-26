@@ -1,0 +1,246 @@
+import json
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+import pymupdf
+
+from core.document import NeedPassword
+from core.job import ToolError, page_list
+from core.pages import ocr_languages
+
+from .helpers import ToolCase, picture
+
+AES = {"encryption": pymupdf.PDF_ENCRYPT_AES_256, "user_pw": "pw", "owner_pw": "boss"}
+
+
+class PageLists(unittest.TestCase):
+    def test_reads(self):
+        for text, want in (("", [0, 1, 2, 3, 4]), ("2", [1]), ("1-3, 5", [0, 1, 2, 4]), ("4-", [3, 4]), ("-2", [0, 1]),
+                           ("3-1", [2, 1, 0]), ("odd", [0, 2, 4]), ("even", [1, 3]), ("last", [4]), ("1 \u2013 2;4", [0, 1, 3])):
+            self.assertEqual(page_list(text, 5), want, text)
+
+    def test_refuses(self):
+        for text in ("6", "0", "2-9", "abc"):
+            with self.assertRaises(ToolError, msg=text):
+                page_list(text, 5)
+
+
+class Organize(ToolCase):
+    def test_merge_keeps_order_and_bookmarks(self):
+        photo = self.dir / "photo.png"
+        photo.write_bytes(picture())
+        doc = self.pdf("merge", self.report("a.pdf", 2), photo, self.report("b.pdf", 1))
+        self.assertEqual(len(doc), 4)
+        self.assertEqual([t[1] for t in doc.get_toc() if t[0] == 1], ["a", "photo", "b"])
+        self.assertIn("Chapter 1", doc[3].get_text())
+
+    def test_split(self):
+        path = self.report(pages=5)
+        for options, want in (({"mode": "every", "size": 2}, [2, 2, 1]), ({"mode": "ranges", "ranges": "1-2, 5"}, [2, 1]),
+                              ({"mode": "bookmarks"}, [1] * 5)):
+            got = self.run_tool("split", path, **options)
+            self.assertEqual([len(pymupdf.open(p)) for p in got], want)
+        self.assertIn("Chapter 5", pymupdf.open(got[4])[0].get_text())
+
+    def test_remove_and_extract(self):
+        path = self.report(pages=4)
+        self.assertEqual([p.get_text().split()[1] for p in self.pdf("remove", path, pages="2-3")], ["1", "4"])
+        self.assertEqual([p.get_text().split()[1] for p in self.pdf("extract", path, pages="3,1")], ["3", "1"])
+        with self.assertRaises(ToolError):
+            self.run_tool("remove", path, pages="1-4")
+
+    def test_rotate_and_resize(self):
+        path = self.report()
+        self.assertEqual([p.rotation for p in self.pdf("rotate", path, angle="90", pages="2")], [0, 90, 0])
+        doc = self.pdf("resize", self.run_tool("rotate", path, angle="90")[0], size="A5")
+        self.assertEqual((round(doc[0].rect.width), round(doc[0].rect.height)), (595, 420))
+        self.assertIn("banana", doc[0].get_text())
+
+    def test_locked_pdf_stays_locked(self):
+        path = self.report(**AES)
+        with self.assertRaises(NeedPassword):
+            self.run_tool("rotate", path)
+        for tool, more in (("rotate", {}), ("extract", {"pages": "1"}), ("watermark", {}), ("compress", {"level": "strong"})):
+            doc = self.pdf(tool, path, passwords={str(path): "pw"}, **more)
+            self.assertTrue(doc.needs_pass, tool)
+            self.assertEqual(doc.authenticate("boss"), 4, tool)
+
+
+class Optimize(ToolCase):
+    def test_compress(self):
+        doc = pymupdf.open()
+        doc.new_page().insert_image((50, 50, 300, 250), stream=picture("PNG", (2000, 1600)))
+        path = self.dir / "big.pdf"
+        doc.save(path)
+        small = self.run_tool("compress", path, level="recommended")[0]
+        self.assertLess(small.stat().st_size, path.stat().st_size / 4)
+        self.assertEqual(self.run_tool("compress", small, level="light"), [])
+        self.assertIn("already", self.job.notes[0])
+
+    @unittest.skipUnless(ocr_languages(), "no OCR languages")
+    def test_ocr(self):
+        doc = pymupdf.open()
+        scan = pymupdf.open(self.report(pages=1))[0].get_pixmap(dpi=200)
+        doc.new_page().insert_image((0, 0, 595, 842), pixmap=scan)
+        path = self.dir / "scan.pdf"
+        doc.save(path)
+        page = self.pdf("ocr", path)[0]
+        self.assertIn("banana", page.get_text())
+        box = page.search_for("banana")[0]
+        true = pymupdf.open(self.dir / "report.pdf")[0].search_for("banana")[0]
+        self.assertLess(abs(box.x0 - true.x0) + abs(box.y1 - true.y1), 12)
+        self.assertEqual(self.run_tool("ocr", self.report()), [])
+
+    def test_repair(self):
+        path = self.report()
+        data = path.read_bytes()
+        broken = self.dir / "broken.pdf"
+        broken.write_bytes(data[:data.rfind(b"xref")] + b"junk")
+        self.assertIn("Chapter 3", self.pdf("repair", broken)[2].get_text())
+        broken.write_bytes(b"%PDF-1.7 nothing here")
+        with self.assertRaises(ToolError):
+            self.run_tool("repair", broken)
+
+    def test_grayscale_and_flatten(self):
+        page = self.pdf("grayscale", self.report())[0]
+        pix = page.get_pixmap()
+        colored = sum(max(pix.pixel(x, y)) - min(pix.pixel(x, y)) > 6 for x in range(60, 300, 3) for y in range(60, 460, 3))
+        self.assertEqual(colored, 0)
+        doc = pymupdf.open()
+        p = doc.new_page()
+        p.add_highlight_annot((50, 50, 100, 70))
+        w = pymupdf.Widget()
+        w.field_name, w.field_type, w.rect, w.field_value = "a", pymupdf.PDF_WIDGET_TYPE_TEXT, pymupdf.Rect(50, 100, 200, 120), "filled in"
+        p.add_widget(w)
+        path = self.dir / "form.pdf"
+        doc.save(path)
+        p = self.pdf("flatten", path)[0]
+        self.assertEqual((len(list(p.annots())), len(list(p.widgets()))), (0, 0))
+        self.assertIn("filled in", p.get_text())
+
+
+class Edit(ToolCase):
+    def test_stamps_sit_right_on_turned_pages(self):
+        for angle in ("90", "180", "270"):
+            path = self.run_tool("rotate", self.report(), angle=angle)[0]
+            page = self.pdf("numbers", path, format="Page {n} of {total}", position="bottom right")[0]
+            spot = page.search_for("Page 1 of 3")[0]
+            self.assertGreater(spot.y0, page.rect.height - 60)
+            self.assertGreater(spot.x1, page.rect.width - 60)
+            line = next(ln for b in page.get_text("dict")["blocks"] for ln in b.get("lines", [])
+                        if "Page 1" in ln["spans"][0]["text"])
+            self.assertAlmostEqual(line["dir"][0], 1, places=3)
+
+    def test_header(self):
+        page = self.pdf("header", self.report(), head_left="{file}", foot_right="\u0939\u093f\u0928\u094d\u0926\u0940 {n}")[1]
+        self.assertLess(page.search_for("report")[0].y1, 60)
+        self.assertIn("2", page.get_text(clip=(300, 780, 595, 842)))
+
+    def test_watermark_is_centred(self):
+        for text in ("SECRET", "\u0c30\u0c39\u0c38\u0c4d\u0c2f\u0c02"):
+            for angle in (0, 45, -30):
+                with self.subTest(text=text, angle=angle):
+                    doc = pymupdf.open()
+                    doc.new_page()
+                    path = self.dir / "empty.pdf"
+                    doc.save(path)
+                    pix = self.pdf("watermark", path, text=text, angle=angle, opacity=100)[0].get_pixmap()
+                    ink = [(x, y) for x in range(0, pix.width, 3) for y in range(0, pix.height, 3) if pix.pixel(x, y)[1] < 200]
+                    self.assertTrue(ink)
+                    xs, ys = [p[0] for p in ink], [p[1] for p in ink]
+                    self.assertLess(abs((min(xs) + max(xs)) / 2 - pix.width / 2), 30)
+                    self.assertLess(abs((min(ys) + max(ys)) / 2 - pix.height / 2), 45)
+                    self.assertGreater(max(xs) - min(xs), 200)
+                    if angle:   # a positive slant rises to the right
+                        left = [y for x, y in ink if x < pix.width / 2 - 60]
+                        right = [y for x, y in ink if x > pix.width / 2 + 60]
+                        self.assertEqual(sum(left) / len(left) > sum(right) / len(right), angle > 0)
+
+    def test_picture_and_tiled_watermark(self):
+        logo = self.dir / "logo.png"
+        logo.write_bytes(picture())
+        page = self.pdf("watermark", self.report(), kind="image", image=str(logo), position="tile", size=20)[0]
+        self.assertGreater(len(page.get_image_rects(page.get_images()[-1][0])), 5)
+
+    def test_crop(self):
+        page = self.pdf("crop", self.report(), mode="auto")[0]
+        self.assertLess(page.rect.width, 480)
+        self.assertIn("banana", page.get_text())
+        path = self.run_tool("rotate", self.report(), angle="90")[0]
+        before = pymupdf.open(path)[0].rect
+        page = self.pdf("crop", path, mode="margins", left=25.4, top=0, right=0, bottom=0)[0]
+        self.assertAlmostEqual(before.width - page.rect.width, 72, delta=1)
+        self.assertAlmostEqual(before.height, page.rect.height, delta=1)
+
+    def test_details(self):
+        doc = self.pdf("metadata", self.report(), title="New title", author="Me")
+        self.assertEqual((doc.metadata["title"], doc.metadata["author"]), ("New title", "Me"))
+
+
+class Security(ToolCase):
+    def test_protect_and_unlock(self):
+        path = self.report()
+        with self.assertRaises(ToolError):
+            self.run_tool("protect", path, password="a", again="b")
+        with self.assertRaises(ToolError):
+            self.run_tool("protect", path, password="a", again="a", no_copy=True)
+        locked = self.run_tool("protect", path, password="a", again="a", no_copy=True, owner="o")[0]
+        doc = pymupdf.open(locked)
+        self.assertTrue(doc.needs_pass and doc.authenticate("a"))
+        self.assertFalse(doc.permissions & pymupdf.PDF_PERM_COPY)
+        self.assertTrue(doc.permissions & pymupdf.PDF_PERM_PRINT)
+        doc = self.pdf("unlock", locked, passwords={str(locked): "a"})
+        self.assertFalse(doc.needs_pass)
+        self.assertTrue(doc.permissions & pymupdf.PDF_PERM_COPY)
+
+    def test_redact_leaves_no_trace(self):
+        results = self.run_tool("redact", self.report(), words="banana\nFruit")
+        doc = pymupdf.open(results[0])
+        self.assertFalse(any("banana" in p.get_text() for p in doc))
+        everything = b"".join(doc.xref_stream(x) or b"" for x in range(1, doc.xref_length()) if doc.xref_is_stream(x))
+        self.assertNotIn(b"banana", everything + results[0].read_bytes())
+        self.assertNotIn("Fruit", doc.metadata["title"])
+        self.assertIn("body text", doc[0].get_text())
+
+    def test_clean(self):
+        results = self.run_tool("clean", self.report())
+        self.assertNotIn(b"Private", results[0].read_bytes())
+        doc = pymupdf.open(results[0])
+        self.assertFalse(doc.metadata["author"])
+        self.assertIn("banana", doc[0].get_text())
+        self.assertTrue(doc[0].get_links())
+
+    def test_compare(self):
+        a, b = self.report("a.pdf"), self.dir / "b.pdf"
+        doc = pymupdf.open(a)
+        doc[1].add_redact_annot(doc[1].search_for("banana")[0], text="cherry", fontsize=9)
+        doc[1].apply_redactions()
+        doc.save(b)
+        out = self.pdf("compare", a, b)
+        self.assertEqual(len(out), 3)
+        self.assertIn("1 differences", self.job.notes[0])
+        tint = [d for d in out[1].get_drawings() if d["fill_opacity"] and d["fill_opacity"] < 0.5]
+        self.assertEqual(len(tint), 2)
+
+
+class Worker(ToolCase):
+    def call(self, **request):
+        done = subprocess.run([sys.executable, "-m", "core.worker"], input=json.dumps(request) + "\n", text=True,
+                              capture_output=True, cwd=Path(__file__).parent.parent)
+        return json.loads(done.stdout.strip().split("\n")[-1])
+
+    def test_messages(self):
+        path = str(self.report())
+        got = self.call(tool="rotate", files=[path], options={}, folder=str(self.dir))
+        self.assertEqual(len(got["results"]), 1)
+        self.assertIn("error", self.call(tool="remove", files=[path], options={"pages": "99"}))
+        locked = str(self.report("locked.pdf", **AES))
+        self.assertEqual(self.call(tool="rotate", files=[locked], options={})["password"], locked)
+        self.assertTrue(self.call(tool="rotate", files=[locked], options={}, passwords={locked: "x"})["wrong"])
+        self.assertIn("error", self.call(tool="rotate", files=["/nowhere.pdf"], options={}))
+
+
+if __name__ == "__main__":
+    unittest.main()

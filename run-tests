@@ -1,0 +1,17 @@
+#!/bin/sh
+# Runs every test file at the same time; each prints its own result.
+cd "$(dirname "$(readlink -f "$0")")" || exit 1
+export QT_QPA_PLATFORM=offscreen PYTHONWARNINGS=ignore
+logs=$(mktemp -d); trap 'rm -rf "$logs"' EXIT
+for f in tests/test_*.py; do
+    n=$(basename "$f" .py)
+    { .venv/bin/python -m unittest "tests.$n" > "$logs/$n" 2>&1 && : > "$logs/$n.ok"; } &
+done
+wait
+bad=0
+for f in tests/test_*.py; do
+    n=$(basename "$f" .py)
+    if [ -e "$logs/$n.ok" ]; then echo "ok    $n: $(grep '^Ran' "$logs/$n")"
+    else bad=1; echo "FAIL  $n"; cat "$logs/$n"; fi
+done
+exit $bad

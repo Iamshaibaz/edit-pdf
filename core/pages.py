@@ -1,0 +1,533 @@
+"""Tools that keep a PDF a PDF: organise, optimise, mark, protect."""
+import datetime
+import glob
+import os
+import subprocess
+from difflib import SequenceMatcher
+from pathlib import Path
+
+import pymupdf
+
+from . import draw
+from .job import ToolError, color, is_pdf, page_list
+
+SIZES = {"A3": (842, 1191), "A4": (595, 842), "A5": (420, 595),
+         "Letter": (612, 792), "Legal": (612, 1008)}
+
+
+# ---- organise ----
+def merge(job):
+    from .to_pdf import convert
+    if len(job.files) < 2:
+        raise ToolError("Add at least two files to merge.")
+    out, toc = pymupdf.open(), []
+    for n, path in enumerate(job.files):
+        job.progress(n / len(job.files), path.name)
+        if is_pdf(path):
+            doc = job.open(path)
+            if doc.needs_pass:
+                job.note("One of the files had a password. The merged PDF has none; "
+                         "use Protect PDF to add one.")
+        else:
+            doc = pymupdf.open(convert(job, path))
+        start = len(out)
+        inner = doc.get_toc()
+        out.insert_pdf(doc)
+        if job.get("bookmarks", True):
+            toc.append([1, path.stem, start + 1])
+            toc += [[lv + 1, title, page + start] for lv, title, page, *_ in inner if page > 0]
+        else:
+            toc += [[lv, title, page + start] for lv, title, page, *_ in inner if page > 0]
+    try:
+        out.set_toc(toc)
+    except ValueError:   # bookmarks with skipped levels
+        out.set_toc([[1, t, p] for lv, t, p in toc if lv == 1])
+    job.save(out, job.out(job.files[0].with_name("Merged.pdf")))
+
+
+def _pick(job, path, pages, target):
+    doc = job.open(path)   # select() keeps bookmarks, links and the password
+    doc.select(pages)
+    return job.save(doc, target)
+
+
+def split(job):
+    for path, doc in job.each_pdf():
+        total, mode = len(doc), job["mode"]
+        if mode == "every":
+            size = max(1, int(job["size"]))
+            groups = [(f"{a + 1}" if size == 1 else f"{a + 1}-{min(a + size, total)}",
+                       list(range(a, min(a + size, total)))) for a in range(0, total, size)]
+        elif mode == "ranges":
+            text = job["ranges"].strip()
+            if not text:
+                raise ToolError("Write the pages for each file, for example 1-3, 4-10.")
+            groups = [(part.strip(), page_list(part, total)) for part in text.split(",") if part.strip()]
+        else:
+            starts = sorted({max(0, t[2] - 1): t[1] for t in reversed(doc.get_toc()) if t[0] == 1}.items())
+            if not starts:
+                raise ToolError(f"{path.name} has no bookmarks to split at.")
+            if starts[0][0] > 0:
+                starts.insert(0, (0, "Start"))
+            ends = [s[0] for s in starts[1:]] + [total]
+            groups = [(title, list(range(a, b))) for (a, title), b in zip(starts, ends)]
+        if len(groups) == 1 and mode == "every":
+            raise ToolError(f"{path.name} would stay in one piece; choose fewer pages per file.")
+        folder = job.out_folder(path, " split")
+        job.folder, keep = folder, job.folder
+        width = len(str(total))
+        for n, (name, pages) in enumerate(groups):
+            job.progress(n / len(groups), f"{path.name}: {n + 1} of {len(groups)}")
+            label = name if mode != "every" else "-".join(p.zfill(width) for p in name.split("-"))
+            _pick(job, path, pages, job.out(path, f" - {label}"))
+        job.folder = keep
+
+
+def remove_pages(job):
+    for path, doc in job.each_pdf():
+        if not job["pages"].strip():
+            raise ToolError("Write which pages to remove, for example 2, 5-7.")
+        gone = set(page_list(job["pages"], len(doc)))
+        left = [n for n in range(len(doc)) if n not in gone]
+        if not left:
+            raise ToolError("That would remove every page.")
+        _pick(job, path, left, job.out(path, " - pages removed"))
+
+
+def extract_pages(job):
+    for path, doc in job.each_pdf():
+        if not job["pages"].strip():
+            raise ToolError("Write which pages to take out, for example 2, 5-7.")
+        _pick(job, path, page_list(job["pages"], len(doc)), job.out(path, " - extracted"))
+
+
+def rotate(job):
+    for path, doc in job.each_pdf():
+        for n in page_list(job["pages"], len(doc)):
+            doc[n].set_rotation((doc[n].rotation + int(job["angle"])) % 360)
+        job.save(doc, job.out(path, " - rotated"))
+
+
+def resize(job):
+    for path, doc in job.each_pdf():
+        if doc.needs_pass:
+            job.note("The resized PDF has no password; use Protect PDF to add one.")
+        doc.bake()
+        out = pymupdf.open()
+        for page in doc:
+            w, h = SIZES[job["size"]]
+            if job["direction"] == "landscape" or job["direction"] == "auto" and page.rect.width > page.rect.height:
+                w, h = h, w
+            new = out.new_page(width=w, height=h)
+            m = float(job["margin"])
+            draw.upright(page)
+            new.show_pdf_page(new.rect + (m, m, -m, -m), doc, page.number)
+        out.set_toc(doc.get_toc())
+        out.set_metadata(doc.metadata)
+        job.save(out, job.out(path, f" - {job['size']}"))
+
+
+# ---- optimise ----
+LEVELS = {"light": (220, 200, 85), "recommended": (170, 144, 72), "strong": (110, 96, 50)}
+
+
+def compress(job):
+    for path, doc in job.each_pdf():
+        above, target, quality = LEVELS[job["level"]]
+        try:
+            doc.rewrite_images(dpi_threshold=above, dpi_target=target, quality=quality)
+        except Exception:
+            job.note("Some pictures could not be made smaller.")
+        try:
+            doc.subset_fonts()
+        except Exception:
+            pass   # fonts just stay as they are
+        data = doc.tobytes(garbage=4, deflate=True, deflate_images=True, deflate_fonts=True,
+                           use_objstms=1, encryption=pymupdf.PDF_ENCRYPT_KEEP)
+        old = path.stat().st_size
+        if len(data) >= old * 0.99:
+            job.note(f"{path.name} is already as small as this level can make it, so no new file was made.")
+            continue
+        job.write(job.out(path, " - compressed"), data)
+        job.note(f"{path.name}: {nice_size(old)} \u2192 {nice_size(len(data))} "
+                 f"({100 - len(data) * 100 // old}% smaller)")
+
+
+def nice_size(n):
+    return f"{n / 1e6:.1f} MB" if n >= 1e6 else f"{max(1, round(n / 1e3))} KB"
+
+
+def ghostscript(job, source, target, *args):
+    done = subprocess.run(
+        ["gs", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-dQUIET", "-sDEVICE=pdfwrite",
+         f"-sOutputFile={target}", *args, str(source)], capture_output=True, text=True)
+    if done.returncode or not Path(target).exists():
+        raise ToolError("Ghostscript could not process this file.")
+
+
+def repair(job):
+    for n, path in enumerate(job.files):
+        job.progress(n / len(job.files), path.name)
+        doc = None
+        try:
+            doc = pymupdf.open(str(path), filetype="pdf")
+            if doc.needs_pass:
+                doc = job.open(path)
+            broken = [p for p in range(len(doc)) if not _draws(doc, p)]
+            pages = len(doc)
+        except (RuntimeError, ValueError, pymupdf.FileDataError):
+            pages, broken = 0, []
+        if not pages:
+            fixed = job.temp / "fixed.pdf"
+            try:
+                ghostscript(job, path, fixed)
+            except (ToolError, OSError):
+                raise ToolError(f"{path.name} is too damaged; no pages could be recovered.") from None
+            doc, broken = pymupdf.open(fixed), []
+            if all(p.get_pixmap(dpi=20).is_unicolor for p in doc):
+                raise ToolError(f"{path.name} is too damaged; no pages could be recovered.")
+        job.save(doc, job.out(path, " - repaired"), garbage=4, clean=True)
+        job.note(f"{path.name}: {len(doc)} pages recovered" +
+                 (f", but these could not be read: {', '.join(str(b + 1) for b in broken)}" if broken else ""))
+
+
+def _draws(doc, n):
+    try:
+        doc[n].get_pixmap(dpi=20)
+        return True
+    except Exception:
+        return False
+
+
+def ocr_folder():
+    """Where the OCR language files are; systems keep them in different places."""
+    for spot in (os.environ.get("TESSDATA_PREFIX"), "/usr/share/tesseract/tessdata", "/usr/share/tessdata",
+                 *sorted(glob.glob("/usr/share/tesseract*/*/tessdata"))):
+        if spot and glob.glob(f"{spot}/*.traineddata"):
+            return spot
+    return None
+
+
+def ocr_languages():
+    folder = ocr_folder()
+    return sorted(p.stem for p in Path(folder).glob("*.traineddata") if p.stem != "osd") if folder else []
+
+
+def ocr_page(page, language, force=False):
+    """Lay invisible, selectable words over a scanned page. Returns how many."""
+    if page.get_text().strip() and not force:
+        return 0
+    draw.upright(page)
+    read = page.get_textpage_ocr(flags=0, language=language, dpi=300, full=True,
+                                 tessdata=ocr_folder())
+    font = pymupdf.Font("helv")
+    writer, count = pymupdf.TextWriter(page.rect), 0
+    for x0, y0, x1, y1, word, *_ in page.get_text("words", textpage=read):
+        length = font.text_length(word, 1)
+        if length <= 0 or x1 <= x0:
+            continue
+        size = (x1 - x0) / length   # as wide as the printed word, so selecting it looks right
+        writer.append((x0, y1 - (y1 - y0) * 0.2), word + " ", font=font, fontsize=min(size, (y1 - y0) * 2))
+        count += 1
+    if count:
+        writer.write_text(page, render_mode=3)
+    return count
+
+
+def ocr(job):
+    if not ocr_languages():
+        raise ToolError("Text recognition needs language files. Install the package "
+                        "tesseract-langpack-eng first.")
+    for path, doc in job.each_pdf():
+        words = 0
+        for n, page in enumerate(doc):
+            job.progress(n / len(doc), f"Reading page {n + 1} of {len(doc)}")
+            words += ocr_page(page, job["language"], job.get("force", False))
+        if not words:
+            job.note(f"{path.name} already has text, or no words were found, so no new file was made.")
+            continue
+        job.save(doc, job.out(path, " - searchable"))
+        job.note(f"{path.name}: {words} words recognised")
+
+
+def grayscale(job):
+    for path, doc in job.each_pdf():
+        doc.recolor(1)
+        for page in doc:
+            for annot in page.annots():
+                c = annot.colors
+                gray = {k: [sum(a * b for a, b in zip(v, (0.299, 0.587, 0.114)))] * 3
+                        for k, v in c.items() if v and len(v) == 3}
+                if gray:
+                    annot.set_colors(**gray)
+                    annot.update()
+        job.save(doc, job.out(path, " - grayscale"))
+
+
+def flatten(job):
+    for path, doc in job.each_pdf():
+        doc.bake()
+        job.save(doc, job.out(path, " - flattened"))
+
+
+# ---- edit ----
+def _place(rect, w, h, where, margin):
+    """Top left corner for a w x h box at a spot such as "bottom right"."""
+    row, col = where.split()
+    x = {"left": rect.x0 + margin, "center": (rect.x0 + rect.x1 - w) / 2, "right": rect.x1 - margin - w}[col]
+    y = {"top": rect.y0 + margin, "middle": (rect.y0 + rect.y1 - h) / 2, "bottom": rect.y1 - margin - h}[row]
+    return x, y
+
+
+def page_numbers(job):
+    for path, doc in job.each_pdf():
+        pages = page_list(job["pages"], len(doc))
+        first, size = int(job["start"]), float(job["size"])
+        for k, n in enumerate(pages):
+            page = doc[n]
+            draw.upright(page)
+            text = job["format"].replace("{n}", str(first + k)).replace("{total}", str(first + len(pages) - 1))
+            w = draw.measure(text, size, job["font"])
+            x, y = _place(page.rect, w, size, job["position"], 28)
+            draw.text_at(page, (x, y + size * 0.8), text, size, color(job["color"]), job["font"])
+        job.save(doc, job.out(path, " - numbered"))
+
+
+def header_footer(job):
+    if not any(job[k].strip() for k in SPOTS):
+        raise ToolError("Write at least one header or footer text.")
+    for path, doc in job.each_pdf():
+        size = float(job["size"])
+        for n in page_list(job["pages"], len(doc)):
+            page = doc[n]
+            draw.upright(page)
+            for key, where in SPOTS.items():
+                text = job[key].strip()
+                for mark, value in (("{n}", n + 1), ("{total}", len(doc)), ("{file}", path.stem),
+                                    ("{date}", datetime.date.today().strftime("%d %b %Y"))):
+                    text = text.replace(mark, str(value))
+                if text:
+                    w = draw.block_width(text, size, job["font"], False)
+                    x, y = _place(page.rect, w, size, where, 28)
+                    draw.text_at(page, (x, y + size * 0.8), text, size, color(job["color"]), job["font"])
+        job.save(doc, job.out(path, " - header and footer"))
+
+
+SPOTS = {f"{edge}_{side}": f"{'top' if edge == 'head' else 'bottom'} {side}"
+         for edge in ("head", "foot") for side in ("left", "center", "right")}
+
+
+def watermark(job):
+    image = job.get("image", "")
+    text = job["text"].strip()
+    if job["kind"] == "image" and not image:
+        raise ToolError("Choose a picture for the watermark.")
+    if job["kind"] == "text" and not text:
+        raise ToolError("Write the watermark text.")
+    opacity, angle, below = int(job["opacity"]) / 100, float(job["angle"]), job.get("below", False)
+    stamp = None
+    if job["kind"] == "image":
+        stamp = _faded(image, opacity, angle)
+    for path, doc in job.each_pdf():
+        for n in page_list(job["pages"], len(doc)):
+            page = doc[n]
+            draw.upright(page)
+            r = page.rect
+            if stamp:
+                data, w, h = stamp
+                scale = r.width * int(job["size"]) / 100 / w
+                w, h = w * scale, h * scale
+                for x, y in _spots(r, w, h, job["position"]):
+                    page.insert_image((x, y, x + w, y + h), stream=data, overlay=not below)
+            else:
+                size = r.width * int(job["size"]) / 100 / max(draw.block_width(text, 1, "Sans", True), 0.1)
+                w, h = draw.block_width(text, size, "Sans", True), size * 1.2 * len(text.split("\n"))
+                for x, y in _spots(r, w, h, job["position"]):
+                    draw.text_at(page, (x, y + size * 0.9), text, size, color(job["color"]), "Sans",
+                                 bold=True, opacity=opacity, angle=angle,
+                                 pivot=(x + w / 2, y + h / 2), overlay=not below)
+        job.save(doc, job.out(path, " - watermark"))
+
+
+def _spots(rect, w, h, where):
+    if where != "tile":
+        return [_place(rect, w, h, where, 36)]
+    across, down = max(w * 1.3, 60), max(h * 2.5, w * 0.9, 60)
+    spots, y, row = [], rect.y0 + 20, 0
+    while y < rect.y1:
+        x = rect.x0 + 10 - (across / 2 if row % 2 else 0)
+        while x < rect.x1:
+            spots.append((x, y))
+            x += across
+        y, row = y + down, row + 1
+    return spots
+
+
+def _faded(path, opacity, angle):
+    import io
+
+    from PIL import Image
+
+    from .to_pdf import load_image
+    im = load_image(path).convert("RGBA")
+    im.thumbnail((1600, 1600))
+    if angle:
+        im = im.rotate(angle, expand=True, resample=Image.Resampling.BICUBIC)
+    im.putalpha(im.getchannel("A").point(lambda v: round(v * opacity)))
+    out = io.BytesIO()
+    im.save(out, "PNG")
+    return out.getvalue(), im.width, im.height
+
+
+def crop(job):
+    for path, doc in job.each_pdf():
+        for n in page_list(job["pages"], len(doc)):
+            page = doc[n]
+            if job["mode"] == "auto":
+                draw.upright(page)
+                boxes = [pymupdf.Rect(b[:4]) for b in page.get_text("blocks")]
+                boxes += [pymupdf.Rect(i["bbox"]) for i in page.get_image_info()]
+                boxes += [d["rect"] for d in page.get_drawings()]
+                boxes = [b & page.rect for b in boxes if not b.is_empty and b.intersects(page.rect)]
+                if not boxes:
+                    continue
+                area = boxes[0]
+                for b in boxes[1:]:
+                    area |= b
+                area = (area + (-12, -12, 12, 12)) & page.rect
+            else:
+                draw.upright(page)
+                mm = 72 / 25.4
+                area = page.rect + (float(job["left"]) * mm, float(job["top"]) * mm,
+                                    -float(job["right"]) * mm, -float(job["bottom"]) * mm)
+            crop_page(page, area)
+        job.save(doc, job.out(path, " - cropped"))
+
+
+def crop_page(page, area):
+    """Crop to an area given in the coordinates of an unrotated page."""
+    if area.is_empty or area.width < 10 or area.height < 10:
+        raise ToolError("Those margins leave nothing of the page.")
+    box = page.cropbox
+    page.set_cropbox(pymupdf.Rect(area) + (box.x0, box.y0, box.x0, box.y0))
+
+
+def metadata(job):
+    for path, doc in job.each_pdf():
+        meta = {k: v for k, v in doc.metadata.items() if k not in ("format", "encryption")}
+        for key in ("title", "author", "subject", "keywords"):
+            meta[key] = job[key].strip()
+        doc.set_metadata(meta)
+        doc.del_xml_metadata()   # a second copy that would still hold the old values
+        job.save(doc, job.out(path, " - details"))
+
+
+# ---- security ----
+def protect(job):
+    if not job["password"]:
+        raise ToolError("Write a password.")
+    if job["password"] != job["again"]:
+        raise ToolError("The two passwords are not the same.")
+    limits = [k for k in ("no_print", "no_copy", "no_edit") if job.get(k)]
+    if limits and (not job["owner"] or job["owner"] == job["password"]):
+        raise ToolError("To limit printing, copying or changes, also write a different owner "
+                        "password. It is the one that lifts the limits.")
+    perm = -1
+    P = pymupdf
+    if job.get("no_print"):
+        perm &= ~(P.PDF_PERM_PRINT | P.PDF_PERM_PRINT_HQ)
+    if job.get("no_copy"):
+        perm &= ~P.PDF_PERM_COPY
+    if job.get("no_edit"):
+        perm &= ~(P.PDF_PERM_MODIFY | P.PDF_PERM_ANNOTATE | P.PDF_PERM_ASSEMBLE | P.PDF_PERM_FORM)
+    for path, doc in job.each_pdf():
+        job.save(doc, job.out(path, " - protected"), encryption=pymupdf.PDF_ENCRYPT_AES_256,
+                 user_pw=job["password"], owner_pw=job["owner"] or job["password"], permissions=perm)
+
+
+def unlock(job):
+    for path, doc in job.each_pdf():
+        if not doc.metadata.get("encryption"):
+            job.note(f"{path.name} has no password, so no new file was made.")
+            continue
+        job.save(doc, job.out(path, " - unlocked"), encryption=pymupdf.PDF_ENCRYPT_NONE)
+
+
+def redact(job):
+    words = [w.strip() for w in job["words"].split("\n") if w.strip()]
+    if not words:
+        raise ToolError("Write the words to remove, one per line.")
+    fill = (0, 0, 0) if job["fill"] == "black" else (1, 1, 1)
+    for path, doc in job.each_pdf():
+        hits = pictures = 0
+        for page in doc:
+            found = [q for w in words for q in page.search_for(w, quads=True)]
+            for q in found:
+                page.add_redact_annot(q, fill=fill)
+            if found:
+                page.apply_redactions()
+            hits += len(found)
+            pictures += not page.get_text().strip() and bool(page.get_images())
+        if pictures:
+            job.note(f"{path.name}: {pictures} pages are pictures, where words can't be found. "
+                     "Run OCR PDF first, or cover them with the Redact tool in the editor.")
+        if not hits:
+            job.note(f"{path.name}: none of those words were found, so no new file was made.")
+            continue
+        for word in words:   # they may also be in the title, notes and so on
+            doc.set_metadata({k: (v or "").replace(word, "") for k, v in doc.metadata.items()
+                              if k not in ("format", "encryption")})
+        doc.del_xml_metadata()
+        job.save(doc, job.out(path, " - redacted"), garbage=4)
+        job.note(f"{path.name}: removed in {hits} places. Check the result before sharing it.")
+
+
+def clean(job):
+    for path, doc in job.each_pdf():
+        doc.scrub(hidden_text=False, remove_links=False, reset_fields=False, reset_responses=False,
+                  redactions=False, clean_pages=False)
+        doc.set_metadata({})
+        job.save(doc, job.out(path, " - no metadata"), garbage=4)
+
+
+def compare(job):
+    if len(job.files) != 2:
+        raise ToolError("Choose exactly two PDFs: the old one first, then the new one.")
+    old, new = (job.open(f) for f in job.files)
+    out, changes = pymupdf.open(), 0
+    a, b = ([(w[4], n, pymupdf.Rect(w[:4])) for n, page in enumerate(d)
+             for w in draw.upright(page).get_text("words", sort=True)] for d in (old, new))
+    marks = {0: {}, 1: {}}
+    job.progress(0.2, "Comparing the text")
+    for op, i1, i2, j1, j2 in SequenceMatcher(None, [w[0] for w in a], [w[0] for w in b],
+                                              autojunk=False).get_opcodes():
+        if op == "equal":
+            continue
+        changes += 1
+        for side, words in ((0, a[i1:i2]), (1, b[j1:j2])):
+            for _, n, box in words:
+                marks[side].setdefault(n, []).append(box)
+    pictures = 0
+    for n in range(max(len(old), len(new))):
+        job.progress(0.4 + 0.6 * n / max(len(old), len(new)), f"Page {n + 1}")
+        sides = [d[n] if n < len(d) else None for d in (old, new)]
+        w = max(p.rect.width for p in sides if p)
+        h = max(p.rect.height for p in sides if p)
+        sheet = out.new_page(width=2 * w + 30, height=h + 40)
+        pictures += any(p and not p.get_text().strip() and p.get_images() for p in sides)
+        for side, (page, tint) in enumerate(zip(sides, ((0.95, 0.3, 0.25), (0.2, 0.7, 0.35)))):
+            x = 10 + side * (w + 10)
+            draw.text_at(sheet, (x, 20), f"{'Old' if side == 0 else 'New'}: {job.files[side].name}  "
+                                         f"\u2022  page {n + 1}", 9, (0.4, 0.4, 0.4))
+            if not page:
+                continue
+            place = pymupdf.Rect(x, 30, x + page.rect.width, 30 + page.rect.height)
+            sheet.show_pdf_page(place, (old, new)[side], n)
+            sheet.draw_rect(place, color=(0.8, 0.8, 0.8), width=0.5)
+            for box in marks[side].get(n, []):
+                sheet.draw_rect(box + (x, 30, x, 30), color=None, fill=tint, fill_opacity=0.35)
+    if pictures:
+        job.note(f"{pictures} pages are pictures without text and could not be compared. Run OCR PDF on them first.")
+    job.save(out, job.out(job.files[1], " - compared"))
+    job.note(f"{changes} differences found: removed words are red on the left, added words green on the right."
+             if changes else "The text of both files is the same.")
