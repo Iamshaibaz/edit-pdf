@@ -271,13 +271,15 @@ def to_csv(job):
 # ---- pictures ----
 def to_images(job):
     from PIL import Image
+    from PIL.TiffImagePlugin import AppendingTiffWriter
     kind, dpi = job["format"], int(job["dpi"])
     for path, doc in job.each_pdf():
         pages = page_list(job["pages"], len(doc))
         many = len(pages) > 1 and kind != "tiff"
         folder, keep = (job.out_folder(path, " images") if many else None), job.folder
         job.folder = folder or keep
-        frames = []
+        whole = io.BytesIO()
+        tiff = AppendingTiffWriter(whole)
         for k, n in enumerate(pages):
             job.progress(k / len(pages), f"Page {n + 1} of {len(doc)}")
             target = job.out(path, f" - {n + 1:0{len(str(len(doc)))}}" if many else "", f".{kind}")
@@ -290,16 +292,15 @@ def to_images(job):
                 continue
             im = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
             if kind == "tiff":
-                frames.append(im)
+                im.save(tiff, "TIFF", compression="tiff_lzw", dpi=(dpi, dpi))   # one by one: they are too big to keep
+                tiff.newFrame()
                 continue
             out = io.BytesIO()
             im.save(out, kind.upper(), **({"quality": 90} if kind == "webp" else {}))
             job.write(target, out.getvalue())
-        if frames:
-            out = io.BytesIO()
-            frames[0].save(out, "TIFF", save_all=True, append_images=frames[1:],
-                           compression="tiff_lzw", dpi=(dpi, dpi))
-            job.write(job.out(path, "", ".tiff"), out.getvalue())
+        if kind == "tiff":
+            tiff.close()
+            job.write(job.out(path, "", ".tiff"), whole.getvalue())
         job.folder = keep
 
 
