@@ -90,6 +90,69 @@ class ToPdf(ToolCase):
                                  ("e.eml", "From: a@b.c\nSubject: Hi there\nContent-Type: text/html\n\n<p>Body</p><img src='http://track.er/x'>", "Hi there")):
             self.assertIn(want, "".join(p.get_text() for p in self.pdf("any-pdf", self.file(name, text))), name)
 
+    def test_long_words_wide_tables_and_zeros_are_kept(self):
+        many = "|".join(f"Column{n}" for n in range(14))
+        for name, text in (("a.json", '{"' + "abcdefghij" * 40 + 'END": 1}'), ("b.log", "one\0two\nEND"),
+                           ("c.md", f"|{many}|\n|{'-|' * 14}\n|{many.replace('Column13', 'END')}|")):
+            page = self.pdf("text-pdf", self.file(name, text))[0]
+            self.assertIn("END", page.get_text(clip=page.rect).replace("\n", ""), name)
+
+    def test_mail_is_complete(self):
+        data = base64.b64encode(picture()).decode()
+        story = "<table><tr><td><h2>Story</h2>" + "<p>Some words that fill a line or two of the page. </p>" * 60 + "LASTSTORY</td></tr></table>"
+        mail = self.file("news.eml", f"""From: a@b.c
+Subject: News
+Content-Type: multipart/mixed; boundary=X
+
+--X
+Content-Type: multipart/related; boundary=Y
+
+--Y
+Content-Type: text/html
+
+<div style="width:900px">{"wide " * 40}</div>{story}<table><tr><td>Tea</td><td>4.00</td></tr><tr><td>Milk</td><td>1.00</td></tr></table>
+<img src="cid:pic@1" width="900"><img src="http://track.er/x">
+--Y
+Content-Type: image/png
+Content-ID: <pic@1>
+Content-Transfer-Encoding: base64
+
+{data}
+--Y--
+--X
+Content-Type: application/pdf
+Content-Disposition: attachment; filename=contract.pdf
+
+x
+--X
+Content-Type: text/plain; charset=x-mac-roman
+
+Sign it before 5 January
+--X
+Content-Type: message/rfc822
+
+Subject: Older mail
+
+hello
+--X--
+""")
+        doc = self.pdf("text-pdf", mail)   # never ended while the long table was one
+        text = " ".join(" ".join(p.get_text(clip=p.rect) for p in doc).split())
+        for want in ("wide " * 40, "LASTSTORY", "Sign it before 5 January", "Attached: contract.pdf, Older mail"):
+            self.assertIn(want, text)
+        self.assertEqual(sum(len(p.get_images()) for p in doc), 1)
+        words = {w[4]: w for p in doc for w in p.get_text("words")}
+        self.assertAlmostEqual(words["Tea"][1], words["4.00"][1], delta=1)
+
+    def test_markdown_shows_pictures_from_its_own_folder(self):
+        (self.dir / "notes/img").mkdir(parents=True)
+        for name in "notes/img/in it.png", "outside.png":
+            self.file(name, picture())
+        doc = self.pdf("text-pdf", self.file("notes/a.md", "![one](<img/in it.png>) ![other](../outside.png) ![web](http://a.b/c.png)"))
+        self.assertEqual(len(doc[0].get_images()), 1)
+        self.assertIn("[other] [web]", doc[0].get_text())
+        self.assertIn("left out", self.job.notes[0])
+
     def test_office(self):
         import docx
         import openpyxl

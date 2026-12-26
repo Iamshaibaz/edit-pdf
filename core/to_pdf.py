@@ -1,4 +1,5 @@
 """Turn other kinds of file into PDF."""
+import base64
 import email
 import email.policy
 import datetime
@@ -10,6 +11,7 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
+from urllib.parse import unquote
 
 import pymupdf
 
@@ -108,25 +110,22 @@ def add_image(doc, path, options):
         page.insert_image(page.rect + (margin, margin, -margin, -margin), stream=data)
 
 
-def story_pdf(body, css=""):
+def story_pdf(body, widths=(595, 842, 1190)):
     """Lay HTML out on A4 pages. Never loads anything from the internet."""
-    out = io.BytesIO()
-    story = pymupdf.Story(body, user_css="body{font-family:sans-serif;font-size:11px;line-height:1.4}"
-                          "pre,code{font-family:monospace;font-size:9.5px}h1{font-size:22px}h2{font-size:17px}"
-                          "h3{font-size:14px}td,th{border:1px solid #999;padding:3px 6px}" + css)
-    writer, page = pymupdf.DocumentWriter(out), pymupdf.Rect(0, 0, 595, 842)
-    more = 1
-    while more:
-        device = writer.begin_page(page)
-        more, _ = story.place(page + (56, 56, -56, -56))
-        story.draw(device)
-        writer.end_page()
-    writer.close()
-    return out.getvalue()
+    style = ("@page{margin:56px}body{font-family:sans-serif;font-size:11px;line-height:1.4;overflow-wrap:break-word}"
+             "pre,code{font-family:monospace;font-size:9.5px}pre{white-space:pre-wrap}h1{font-size:22px}h2{font-size:17px}"
+             "h3{font-size:14px}td,th{border:1px solid #999;padding:3px 6px;overflow-wrap:normal}")
+    page = f"<html><head><style>{style}</style></head><body>{body}</body></html>".replace("\0", "")   # MuPDF stops at a zero
+    # Not a Story: that one never ends when something is taller than a page.
+    doc = pymupdf.open(stream=page.encode(errors="replace"), filetype="html")
+    for wide in widths:   # a table with many columns gets larger paper instead of losing some
+        doc.layout(width=wide, height=842 * wide / 595, fontsize=11)
+        if wide == widths[-1] or max((box[2] for p in doc for _, box in p.get_bboxlog()), default=0) < wide - 40:
+            break
+    return doc.convert_to_pdf()
 
 
-def read_text(path):
-    data = Path(path).read_bytes()
+def decode(data):
     for enc in ("utf-8-sig", "utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8", "cp1252"):
         try:
             return data.decode(enc)
@@ -135,22 +134,100 @@ def read_text(path):
     return data.decode("latin-1")
 
 
-def text_html(path):
+def _attribute(tag, name):
+    m = re.search(rf"""(?is)\s{name}\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))""", tag)
+    return html.unescape(next(filter(None, m.groups()), "")) if m else ""
+
+
+def _pictures(text, find):
+    """Put the pictures that `find` has into the text itself; of all others only the description stays."""
+    def show(m):
+        source, wide, about = (_attribute(m[0], name) for name in ("src", "width", "alt"))
+        if source.startswith("data:"):
+            return m[0]
+        data = find(unquote(source))
+        try:
+            pymupdf.Pixmap(data)
+        except Exception:   # nothing there, or of a kind that MuPDF doesn't know
+            return f"[{html.escape(about)}]" if about else ""
+        wide = f' width="{min(int(wide), 480)}"' if wide.isdecimal() else ""
+        return f'<img{wide} src="data:image/png;base64,{base64.b64encode(data).decode()}"/>'
+    return re.sub(r"(?is)<img\b[^>]*>", show, text)
+
+
+def _mail_text(part):
+    """All the text of a mail in order: a file in the middle cuts it into pieces."""
+    kind = part.get_content_type()
+    if part.is_attachment():
+        return
+    if part.is_multipart() and kind.startswith("multipart/"):
+        inside = list(part.iter_parts())
+        if kind == "multipart/alternative":   # the same text several times; the last one is the fullest
+            inside = next(([p] for p in reversed(inside) if any(_mail_text(p))), [])
+        elif kind == "multipart/related":   # a page, then the pictures in it
+            inside = inside[:1]
+        for p in inside:
+            yield from _mail_text(p)
+    elif kind in ("text/html", "text/plain"):
+        try:
+            text = part.get_content()
+        except LookupError:   # a character set that Python doesn't know
+            text = decode(part.get_payload(decode=True))
+        yield text if kind == "text/html" else "<p>" + html.escape(text).replace("\n", "<br>") + "</p>"
+
+
+def _mail_files(mail):
+    """The names of what is attached; a mail inside the mail goes by its subject."""
+    for part in mail.iter_parts() if mail.is_multipart() else ():
+        if part.get_content_type() == "message/rfc822":
+            yield part.get_filename() or str(part.get_content()["Subject"] or "mail")
+        elif part.get_filename() or part.is_attachment():
+            yield part.get_filename() or "file"
+        else:
+            yield from _mail_files(part)
+
+
+def _loosen(m):
+    """Mails use tables to place things, which gives narrow columns on paper. Only one that holds rows and columns stays."""
+    if m[1]:
+        cells = [len(re.findall(r"(?i)<t[dh]\b", row)) for row in re.split(r"(?i)<tr\b", m[1])[1:]]
+        if len(cells) > 1 and min(cells) > 1:
+            return m[1]
+    return re.sub(r"(?i)<(/?)(?:table|tbody|thead|tfoot|tr|td|th)\b[^>]*>", r"<\1div>", m[0])
+
+
+def mail_html(path):
+    mail = email.message_from_bytes(Path(path).read_bytes(), policy=email.policy.default)
+    head = "".join(f"<p><b>{k}:</b> {html.escape(str(mail[k]))}</p>" for k in ("From", "To", "Cc", "Date", "Subject") if mail[k])
+    text = re.sub(r"(?is)<(script|style|head)\b.*?</\1>", "", "".join(_mail_text(mail)))
+    text = re.sub(r"(?is)(<table\b(?:(?!</?table\b).)*</table>)|</?(?:table|tbody|thead|tfoot|tr|td|th)\b[^>]*>", _loosen, text)
+    text = re.sub(r"<[^>]*>", lambda m: re.sub(r"(?i)(?<![-\w])(?:min-)?width\s*:[^;\"'>]*;?", "", m[0]), text)   # meant for a screen
+    own = {str(p["Content-ID"]).strip().strip("<>"): p for p in mail.walk() if p["Content-ID"]}
+    # Pictures on the internet, often there to tell the sender who reads the mail, stay out.
+    text = _pictures(text, lambda name: own[name[4:]].get_payload(decode=True) if name[4:] in own else None)
+    files = ", ".join(_mail_files(mail))
+    return head + "<hr>" + text + (f"<hr><p><b>Attached:</b> {html.escape(files)}</p>" if files else "")
+
+
+def markdown_html(job, path):
+    import markdown
+    folder = Path(path).resolve().parent
+
+    def find(name):   # only what lies beside the document or below it
+        file = (folder / name).resolve()
+        if ext(file) in IMAGES and file.is_relative_to(folder) and file.is_file():
+            return file.read_bytes()
+        job.note(f"Pictures that aren't in the folder of {Path(path).name} were left out.")
+    return _pictures(markdown.markdown(decode(Path(path).read_bytes()), extensions=["tables", "fenced_code", "sane_lists"]), find)
+
+
+def text_html(job, path):
     kind = ext(path)
     if kind in ("md", "markdown"):
-        import markdown
-        return markdown.markdown(read_text(path), extensions=["tables", "fenced_code", "sane_lists"])
+        return markdown_html(job, path)
     if kind == "eml":
-        mail = email.message_from_bytes(Path(path).read_bytes(), policy=email.policy.default)
-        head = "".join(f"<p><b>{k}:</b> {html.escape(str(mail[k]))}</p>" for k in ("From", "To", "Cc", "Date", "Subject") if mail[k])
-        part = mail.get_body(("html", "plain"))
-        text = part.get_content() if part else ""
-        if part and part.get_content_type() == "text/plain":
-            text = "<p>" + html.escape(text).replace("\n", "<br>") + "</p>"
-        text = re.sub(r"(?is)<(script|style|head)\b.*?</\1>|<img\b[^>]*>", "", text)
-        files = [a.get_filename() or "file" for a in mail.iter_attachments()]
-        return head + "<hr>" + text + (f"<hr><p><b>Attached:</b> {html.escape(', '.join(files))}</p>" if files else "")
-    rows = html.escape(read_text(path)).replace("\t", "    ").split("\n")
+        return mail_html(path)
+    rows = html.escape(decode(Path(path).read_bytes())).replace("\t", "    ").split("\n")
     if kind == "txt":
         return "".join(f"<p style='margin:0;white-space:pre-wrap'>{r or '&nbsp;'}</p>" for r in rows)
     return "".join(f"<pre style='margin:0;white-space:pre-wrap'>{r or ' '}</pre>" for r in rows)
@@ -187,7 +264,7 @@ def convert(job, path):
                 doc.set_toc(toc)
             doc.save(out, garbage=3, deflate=True)
         elif kind in TEXT:
-            out.write_bytes(story_pdf(text_html(path)))
+            out.write_bytes(story_pdf(text_html(job, path), *([] if kind in ("md", "markdown", "eml") else [(595,)])))
         elif kind in WEB:
             return web_pdf(job, Path(path).resolve().as_uri(), job.get("landscape", False))
         elif kind in OFFICE:
