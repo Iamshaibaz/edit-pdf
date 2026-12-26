@@ -191,6 +191,9 @@ class ToolPage(QWidget):
         takes = tool.takes
         self.drop.setVisible(bool(takes) and tool.id != "scan")
         kinds = "PDF files" if takes == {"pdf"} else ", ".join(sorted(takes)).upper()
+        self.drop.setToolTip(kinds)
+        if len(takes) > 20:   # the whole list would fill the box
+            kinds = ("PDFs, pictures" if "pdf" in takes else "Pictures") + ", Word, Excel and PowerPoint files, web pages, e-books and more"
         self.drop.findChildren(type(self.name))[2].setText(f"Drop them here, or choose them. {kinds}")
         self._options()
         self.add(files)
