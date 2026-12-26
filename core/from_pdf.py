@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pymupdf
 
-from .flow import BULLET, Para, Picture, Table, mark_headings, read_page, table_rows
+from .flow import BULLET, Para, Picture, Table, mark_headings, plain_text, read_page, table_rows
 from .job import ToolError, page_list
 from .pages import ghostscript
 from .system import MAC
@@ -363,7 +363,7 @@ def extract_images(job):
 def to_text(job):
     for path, doc in job.each_pdf():
         _need_text(job, path, doc)
-        job.write(job.out(path, "", ".txt"), "\n\f\n".join(p.get_text(sort=True).strip() for p in doc) + "\n")
+        job.write(job.out(path, "", ".txt"), "\n\f\n".join(plain_text(upright(p)).strip() for p in doc) + "\n")
 
 
 def _md(text):

@@ -794,6 +794,16 @@ class Ui(ToolCase):
             QTest.qWait(10)
         self.assertEqual(theme.C["bg"], theme.LIGHT["bg"])
 
+    def test_asking_leaves_turned_pages_alone(self):
+        self.path = self.report()
+        doc = pymupdf.open("pdf", self.path.read_bytes())
+        doc[0].set_rotation(90)
+        doc.save(self.path)
+        self.w.open_path(self.path)
+        self.settle()
+        self.assertIn("banana", self.e.assistant.get_pages()[0])
+        self.assertEqual(self.doc()[0].rotation, 90)
+
     def test_assistant(self):
         self.open()
         a = self.e.assistant

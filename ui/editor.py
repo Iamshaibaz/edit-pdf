@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 
 from core import edit, layers, textedit
 from core.document import PdfFile, open_pdf
+from core.flow import plain_text
 from core.system import MAC, keys
 
 from .assistant import Assistant
@@ -735,7 +736,7 @@ class Editor(QWidget):
         if self.texts[0] != self.canvas.version:
             QApplication.setOverrideCursor(Qt.WaitCursor)
             try:
-                self.texts = self.canvas.version, [p.get_text(sort=True) for p in self.file.doc]
+                self.texts = self.canvas.version, [plain_text(p) for p in self.file.doc]
             finally:
                 QApplication.restoreOverrideCursor()
         return self.texts[1]

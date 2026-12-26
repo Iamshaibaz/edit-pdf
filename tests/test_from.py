@@ -20,6 +20,10 @@ def grid(page, x, y, rows, wide=120, high=14):
             page.insert_text((x + c * wide + 5, y + (r + 1) * high - 3), cell)
 
 
+def script(page, x, y, text):
+    page.insert_htmlbox((x, y, x + 300, y + 30), f"<p>{text}</p>")
+
+
 class FromPdf(ToolCase):
     def one(self, tool, **options):
         results = self.run_tool(tool, self.report(), **options)
@@ -107,6 +111,22 @@ class FromPdf(ToolCase):
             grid(doc.new_page(), 72, 100, rows)
             sheet = openpyxl.load_workbook(next(self.convert(doc, "pdf-excel"))).worksheets[0]
             self.assertEqual([row[1].value for row in sheet.rows], want)
+
+    def test_other_scripts(self):
+        import openpyxl
+        doc = pymupdf.open()
+        p = doc.new_page()
+        grid(p, 60, 200, [("", "1"), ("", "2")], wide=200, high=30)
+        for y, text in ((50, "कृपया सोमवार से पहले"), (80, "กรุณาชำระเงิน"), (110, "براہ کرم رقم ادا کریں"), (203, "נא לשלם"), (233, "सोमवार से")):
+            script(p, 66, y, text)
+        x = 60
+        for text in ("2027", "בינואר", "31", "עד", "תשלום"):   # one line, as browsers write it
+            script(p, x, 140, text)
+            x = max(w[2] for w in p.get_text("words") if 135 < w[1] < 170) + 5
+        text, book = self.convert(doc, "pdf-text", "pdf-excel")
+        for want in ("कृपया सोमवार से पहले", "กรุณาชําระเงิน", "براہ کرم رقم ادا کریں", "תשלום עד 31 בינואר 2027"):
+            self.assertIn(want, text.read_text())
+        self.assertEqual([[c.value for c in r] for r in openpyxl.load_workbook(book).worksheets[0].rows], [["נא לשלם", 1], ["सोमवार से", 2]])
 
     def test_photos_without_the_usual_start(self):
         import docx
