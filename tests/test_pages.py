@@ -3,13 +3,14 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import pymupdf
 
 from core import edit
 from core.document import NeedPassword
 from core.job import ToolError, page_list
-from core.pages import ocr_languages
+from core.pages import ocr_languages, ocr_page
 from core.upright import upright
 
 from .helpers import ToolCase, picture
@@ -134,6 +135,22 @@ class Optimize(ToolCase):
 
 
 class Edit(ToolCase):
+    def test_words_land_right_on_pages_from_browsers(self):
+        """They leave their own scale on at the end of a page. Reading a scan has to cope with that, too."""
+        doc = pymupdf.open()
+        page = doc.new_page()
+        page.insert_text((100, 300), "Printed words")
+        page.set_cropbox((0, 50, 595, 800))
+        read = page.get_textpage()   # as if it had been read off a picture
+        doc.update_stream(page.get_contents()[0], b".24 0 0 -.24 0 842 cm")
+        with mock.patch.object(pymupdf.Page, "get_textpage_ocr", lambda self, **how: read):
+            self.assertEqual(ocr_page(page, "eng"), 2)
+        path = self.dir / "web.pdf"
+        doc.save(path)
+        page = self.pdf("numbers", path, format="Page {n}", position="bottom left")[0]
+        for spot, want in ((page.search_for("Page 1")[0], (28, 750 - 28)), (page.search_for("Printed words")[0], (100, 253))):
+            self.assertLess(max(abs(spot.x0 - want[0]), abs(spot.y1 - want[1])), 4)
+
     def test_stamps_sit_right_on_turned_pages(self):
         for angle in ("90", "180", "270"):
             path = self.run_tool("rotate", self.report(), angle=angle)[0]

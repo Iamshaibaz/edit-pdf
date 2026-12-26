@@ -39,6 +39,8 @@ def text_at(page, point, text, size=12, rgb=(0, 0, 0), family="Sans", bold=False
         for n, line in enumerate(text.split("\n")):
             if line.strip():
                 writer.append(point + (0, n * size * 1.2), line, font=font, fontsize=size)
+        if overlay:
+            page.wrap_contents()   # browsers leave their own scale on at the end of a page
         writer.write_text(page, morph=turn, overlay=overlay)
         return
     # Joining scripts and rare symbols need real text shaping.
