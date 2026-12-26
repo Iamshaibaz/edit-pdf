@@ -593,7 +593,8 @@ def redact(job):
         for x in edit.refs(doc, -1, "Info"):
             for key in {*doc.xref_get_keys(x)} - {k[0].upper() + k[1:] for k in details}:   # programs add details of their own
                 if any_word.search(doc.xref_get_key(x, key)[1]):
-                    doc.xref_set_key(x, key, "null")
+                    # Such names can hold spaces, which xref_set_key() refuses.
+                    pymupdf.mupdf.pdf_dict_dels(pymupdf.mupdf.pdf_new_indirect(pymupdf._as_pdf_document(doc), x, 0), key)
                     hits += 1
         if pictures:
             job.note(f"{path.name}: {pictures} pages are pictures, where words can't be found. "

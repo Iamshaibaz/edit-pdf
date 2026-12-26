@@ -387,7 +387,8 @@ class Security(ToolCase):
             page.add_widget(field)
         doc.set_toc([[1, "Banana", 1], [1, "Cherry", 2]])
         doc.set_metadata({"title": "About Banana"})
-        doc.xref_set_key(int(doc.xref_get_key(-1, "Info")[1].split()[0]), "Customer", "(Banana Ltd)")
+        about = int(doc.xref_get_key(-1, "Info")[1].split()[0])
+        doc.update_object(about, doc.xref_object(about).rstrip("> \n") + "/Customer#20name(Banana Ltd)>>")
         doc.embfile_add("list.txt", b"-")
         doc.add_ocg("Remarks", on=False)
         for p, turn in zip(doc, (90, 0)):

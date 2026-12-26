@@ -127,9 +127,13 @@ def notes(page):
 
 def _letters(page, areas=None):
     """The letters on a page, or those with their middle in one of these areas."""
+    around = [(*q.rect, q) for q in areas or ()]   # asking a quad is slow, and there can be a hundred on a page
+
+    def within(c):
+        x, y = (c["bbox"][0] + c["bbox"][2]) / 2, (c["bbox"][1] + c["bbox"][3]) / 2
+        return any(x0 <= x <= x1 and y0 <= y <= y1 and pymupdf.Point(x, y) in q for x0, y0, x1, y1, q in around)
     return Counter(c["c"] for block in page.get_text("rawdict", flags=0)["blocks"] for line in block.get("lines", ())
-                   for span in line["spans"] for c in span["chars"]
-                   if c["c"].strip() and (areas is None or any((pymupdf.Point(c["bbox"][:2]) + pymupdf.Point(c["bbox"][2:])) / 2 in q for q in areas)))
+                   for span in line["spans"] for c in span["chars"] if c["c"].strip() and (areas is None or within(c)))
 
 
 def remove_letters(page, areas, slim):
