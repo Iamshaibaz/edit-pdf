@@ -250,6 +250,20 @@ class EditPage(ToolCase):
         edit.fill(doc[0], boxes[0], "Asha Rao")
         self.assertEqual([p.get_text().strip() for p in pymupdf.open("pdf", doc.tobytes())], ["Asha Rao"] * 2)
 
+    def test_answers_stay_on_the_copy_of_a_page(self):
+        doc = pymupdf.open()
+        edit.add_field(doc.new_page(), "text", (72, 72, 272, 92))
+        box, field = next(doc[0].widgets()).xref, doc.get_new_xref()
+        doc.update_object(field, f"<</FT/Tx/T(name)/V(Old name)/Kids[{box} 0 R]>>")
+        doc.xref_set_key(box, "T", "null")
+        doc.xref_set_key(box, "Parent", f"{field} 0 R")
+        doc.xref_set_key(doc.pdf_catalog(), "AcroForm/Fields", f"[{field} 0 R]")
+        edit.copy_page(doc, 0, -1)
+        edit.fill(doc[1], next(doc[1].widgets()).xref, "Asha")
+        edit.delete_pages(doc, [0])
+        doc = pymupdf.open("pdf", doc.tobytes(garbage=3))
+        self.assertEqual([(w.field_name, w.field_value) for w in doc[0].widgets()], [("name", "Asha")])
+
     def test_choice_shows_its_words_and_keeps_its_code(self):
         page = self.page()
         field = pymupdf.Widget()

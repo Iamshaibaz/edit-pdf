@@ -612,7 +612,7 @@ class Editor(QWidget):
 
         def copy(doc):
             for k, n in enumerate(pages):
-                doc.fullcopy_page(n, pages[-1] + 1 + k if pages[-1] + 1 + k < len(doc) else -1)
+                edit.copy_page(doc, n, pages[-1] + 1 + k if pages[-1] + 1 + k < len(doc) else -1)
         self.change(copy)
 
     def extract(self):

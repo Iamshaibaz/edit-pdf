@@ -318,6 +318,18 @@ def move_pages(doc, pages, before):
     return spot
 
 
+def copy_page(doc, n, to):
+    """Copy a page to the place `to`, or to the end when that is -1. PyMuPDF doesn't tell the form about the new boxes."""
+    doc.fullcopy_page(n, to)
+    x, path = spoken.find(doc, doc.pdf_catalog(), "AcroForm")
+    for box in refs(doc, doc.page_xref(to % len(doc)), "Annots"):
+        up = refs(doc, box, "Parent")
+        at, key = (up[0], "Kids") if up else (x, path + "Fields")
+        listed = refs(doc, at, key)
+        if doc.xref_get_key(box, "Subtype")[1] == "/Widget" and listed and box not in listed:
+            doc.xref_set_key(at, key, f"[{' '.join(f'{b} 0 R' for b in [*listed, box])}]")
+
+
 def delete_pages(doc, pages):
     arrange(doc, [n for n in range(len(doc)) if n not in pages])
 
