@@ -69,10 +69,12 @@ class PdfFile:
 
     @classmethod
     def open(cls, path, password=""):
-        data = Path(path).read_bytes()   # all of it now: another program may write to the file while it is open
+        # All of it now: another program may write to the file while it is open. MuPDF crashes on 2 GB and more in memory.
+        data = Path(path).read_bytes() if os.path.getsize(path) < 1 << 31 else None
         doc = open_pdf(path, password, data)
         for n in range(len(doc)):   # a file that was cut off can list pages it doesn't have, and saving would lose more
-            if doc.xref_object(doc.page_xref(n)) == "null" or not doc[n].rect:
+            xref = doc.page_xref(n)   # 0 when the page is written right into the list of pages
+            if xref and doc.xref_object(xref) == "null" or not doc[n].rect:
                 raise ValueError(f"Page {n + 1} is missing.")
         return cls(doc, Path(path), password, data)
 
@@ -100,7 +102,7 @@ class PdfFile:
     def replaced(self):
         """Another program wrote something else to the file since it was opened or saved here."""
         try:
-            return self.path.read_bytes() != self._data
+            return self._data is not None and self.path.read_bytes() != self._data
         except OSError:   # gone, so there is nothing to lose
             return False
 
@@ -146,6 +148,7 @@ class PdfFile:
     def save(self, path=None):
         path = Path(path or self.path)
         # Without changes a copy is the same to the last byte, or a digital signature would break.
-        data = self.doc.tobytes(garbage=3, deflate=True, encryption=KEEP) if self.dirty or self.doc.is_repaired else self._data
+        same = self._data and not self.dirty and not self.doc.is_repaired
+        data = self._data if same else self.doc.tobytes(garbage=3, deflate=True, encryption=KEEP)
         write_file(path, data)
         self.path, self._saved, self._data = path, self._state, data

@@ -112,6 +112,28 @@ class Document(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Page 2 is missing"):
             PdfFile.open(self.path)
 
+    def test_page_inside_the_list_of_pages(self):
+        page = b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 300]>>"
+        self.path.write_bytes(b"%PDF-1.7\n1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n2 0 obj\n<</Type/Pages/Count 1/Kids["
+                              + page + b"]>>\nendobj\ntrailer\n<</Root 1 0 R/Size 3>>\n")
+        self.assertEqual(PdfFile.open(self.path).doc[0].rect.width, 200)
+
+    def test_file_of_more_than_2_gb(self):
+        doc = pymupdf.open()
+        doc.new_page()
+        data, far = doc.tobytes(), 1 << 31
+        with open(self.path, "wb") as f:   # a hole in the middle, which takes no room on the disk
+            f.write(data)
+            f.seek(far)
+            f.write(data[data.rindex(b"\nxref") + 1:data.rindex(b"startxref")] + b"startxref\n%d\n%%%%EOF\n" % far)
+        f = PdfFile.open(self.path)
+        self.assertEqual((len(f.doc), f.doc.is_repaired), (1, False))
+        f.begin()
+        f.doc.new_page()
+        self.assertFalse(f.replaced)
+        f.save()
+        self.assertEqual(len(PdfFile.open(self.path).doc), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
