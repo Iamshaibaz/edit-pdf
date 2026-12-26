@@ -122,7 +122,8 @@ class PdfFile:
 
     # Snapshots stay encrypted the way the file was, so undo can't drop a password.
     def snapshot(self):
-        return self.doc.tobytes(encryption=KEEP)
+        # With a password, MuPDF spoils what is empty unless it packs it, and the rest of that page is gone with it.
+        return self.doc.tobytes(encryption=KEEP, deflate=bool(self.doc.metadata.get("encryption")))
 
     def load(self, data):
         return open_data(data, self.password)

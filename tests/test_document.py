@@ -48,6 +48,17 @@ class Document(unittest.TestCase):
         self.assertEqual((len(again), again[0].get_text().strip()), (1, "hello there"))
         self.assertEqual(pymupdf.open(self.path).authenticate("owner"), 4)
 
+    def test_empty_page_of_a_locked_file(self):
+        f = PdfFile.open(self.path, "user")
+        f.begin()
+        f.doc.new_page()
+        edit.copy_page(f.doc, 1, 2)
+        edit.add_text(f.doc[2], (72, 72), "new words")
+        f.save()
+        page = PdfFile.open(self.path, "user").doc[2]
+        self.assertEqual(page.get_text().strip(), "new words")
+        self.assertEqual(page.parent.xref_stream(page.get_contents()[0]).strip(), b"")   # not what stands next in the file
+
     def test_dirty_follows_undo(self):
         f = PdfFile.open(self.path, "user")
         self.assertFalse(f.dirty)
