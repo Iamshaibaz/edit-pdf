@@ -190,14 +190,15 @@ class FromPdf(ToolCase):
         import docx
         doc = pymupdf.open()
         p = doc.new_page()
-        p.insert_text((60, 115), "Name")
-        box = pymupdf.Widget()   # its words stand a little higher than the question
-        box.field_type, box.field_name, box.rect, box.field_value = pymupdf.PDF_WIDGET_TYPE_TEXT, "name", pymupdf.Rect(150, 100, 400, 122), "Anna Example"
-        box.text_fontsize = 11
-        p.add_widget(box)
+        for x, name, value in ((60, "Name", "Anna Example"), (300, "City", "Berlin")):
+            p.insert_text((x, 115), name)
+            box = pymupdf.Widget()   # its words stand a little higher than the question
+            box.field_type, box.field_name, box.rect, box.field_value = pymupdf.PDF_WIDGET_TYPE_TEXT, name, pymupdf.Rect(x + 60, 100, x + 200, 122), value
+            box.text_fontsize = 11
+            p.add_widget(box)
         p.insert_textbox((330, 200, 535, 400), "The words beside a picture start below each other on the left. " * 5)
         paras = docx.Document(next(self.convert(doc, "pdf-word"))).paragraphs
-        self.assertEqual(next(p.text for p in paras if p.text), "Name\tAnna Example")
+        self.assertEqual(next(p.text for p in paras if p.text), "Name\tAnna Example\tCity\tBerlin")
         self.assertNotEqual(next(p for p in paras if "picture" in p.text).alignment, 2)
 
     def test_pictures_look_as_on_the_page(self):

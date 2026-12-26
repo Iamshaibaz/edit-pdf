@@ -260,6 +260,7 @@ def read_page(page, pictures=True):
     texts = [b for b in blocks if b["type"] == 0]
     left = min((b["bbox"][0] for b in texts), default=0)
     right = max((b["bbox"][2] for b in texts), default=page.rect.width)
+    form = bool(page.first_widget)
     for b in blocks:
         box = pymupdf.Rect(b["bbox"])
         if b["type"] == 1:
@@ -268,16 +269,21 @@ def read_page(page, pictures=True):
             continue
         for inside, lines in groupby(b["lines"], lambda line: "inside" in line):
             if not inside:   # words close to a table often share a block with its rows
-                items += _paragraphs(lines, left, right, links)
+                lines = list(lines)
+                # Two questions side by side share a block, but each belongs in front of its own answer.
+                level = form and all(abs(line["bbox"][3] - lines[0]["bbox"][3]) < 3 for line in lines)
+                for part in [[line] for line in lines] if level else [lines]:
+                    items += _paragraphs(part, left, right, links)
     if pictures:
         taken = [(i.box, isinstance(i, Table)) for i in items if not isinstance(i, Para)]
         items += _drawn(page, taken, [line for b in texts for line in b["lines"]])
     width = page.rect.width
     column = _by_column([i.box for i in items], width, _from_right(_words(texts))) if _columns(texts, width) else None
     items.sort(key=lambda i: column(i.box) if column else (round(i.box.y0), i.box.x0))
-    for n, (a, b) in enumerate(zip(items, items[1:])):   # an answer often stands a little higher than its question
-        if not column and isinstance(a, Para) and isinstance(b, Para) and b.box.x1 <= a.box.x0 + 1 and b.box.y0 - a.box.y0 < 0.4 * b.size:
-            items[n:n + 2] = b, a
+    for n, b in enumerate(items):   # an answer often stands a little higher than its question
+        while n and not column and isinstance(a := items[n - 1], Para) and isinstance(b, Para) \
+                and b.box.x1 <= a.box.x0 + 1 and b.box.y0 - a.box.y0 < 0.4 * b.size:
+            items[n - 1:n + 1], n = (b, a), n - 1
     return _join_rows(items, left)
 
 
