@@ -151,7 +151,8 @@ Get LibreOffice from https://www.libreoffice.org, or run this command again late
 as_root() {
   if [ "$(id -u)" -eq 0 ]; then "$@"
   elif command -v sudo >/dev/null 2>&1; then sudo "$@"
-  else die "installing packages needs administrator rights, and sudo isn't available. Run it as root, or with --no-deps."; fi
+  else die "installing packages needs administrator rights, and sudo isn't available.
+To leave them out, put 'bash -s -- --no-deps' in place of 'bash'."; fi
 }
 
 # What Qt asks the system for. Fedora and openSUSE can install by these names, whatever their packages are called.
@@ -241,7 +242,7 @@ install_linux() {
     step "Installing LibreOffice, Ghostscript and the libraries for the window"
     [ "$(id -u)" -eq 0 ] || say "Your package manager may ask for your password."
     packages || die "the packages couldn't be installed (see the message above).
-Install them yourself, then run this again with --no-deps."
+Install them yourself, then run this again with 'bash -s -- --no-deps' in place of 'bash'."
   fi
 
   step "Downloading $NAME"
@@ -325,6 +326,8 @@ main() {
     shift
   done
   [ -n "${HOME:-}" ] || die "HOME isn't set."
+  # With sudo, everything would go to the home folder of root, where nobody finds it.
+  [ "$(id -u)" -ne 0 ] || [ "${SUDO_USER:-root}" = root ] || die "run this without sudo. It asks for your password itself where one is needed."
   TMP="$(mktemp -d)"
   trap finish EXIT
   case "$(uname -s)" in
