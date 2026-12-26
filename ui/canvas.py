@@ -262,8 +262,11 @@ class Canvas(QGraphicsView):
             self.fit_page(self.fit)
         self.draw_timer.start()
 
-    def visible(self):
+    def visible(self, top=None):
+        """The pages in sight, or those that will be when the view has glided to `top`."""
         area = self.mapToScene(self.viewport().rect()).boundingRect()
+        if top is not None:
+            area.moveTop(top / self.transform().m22())
         return [n for n, i in enumerate(self.items_)
                 if i.y() < area.bottom() and i.y() + i.size.height() > area.top()]
 
@@ -330,14 +333,20 @@ class Canvas(QGraphicsView):
                 self.current = n
                 self.page_changed.emit(n)
 
+    def arrive(self):
+        """End a glide at its goal, before the same number means another place."""
+        self.glide.stop()
+        if self.goal is not None:
+            goal, self.goal = self.goal, None
+            self.verticalScrollBar().setValue(round(goal))
+
     # ---- zoom ----
     def set_zoom(self, zoom, at=None, fit=None):
         zoom = max(0.1, min(5.0, zoom))
         self.fit = fit
+        self.arrive()
         at = at if at is not None else QPointF(self.viewport().rect().center())
         spot = self.mapToScene(at.toPoint())
-        self.glide.stop()
-        self.goal = None
         self.zoom = zoom
         self.setTransform(QTransform.fromScale(zoom * BASE, zoom * BASE))
         moved = self.mapFromScene(spot) - at.toPoint()
@@ -362,6 +371,7 @@ class Canvas(QGraphicsView):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         if self.fit and self.items_:
+            self.arrive()
             n, inside = self.current, 0
             if self.items_[n].size.height():
                 inside = self.mapToScene(0, 0).y() - self.items_[n].y()

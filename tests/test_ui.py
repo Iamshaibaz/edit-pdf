@@ -386,6 +386,50 @@ class Ui(ToolCase):
         self.assertEqual(self.names(), ["1", "2", "3", "4", "5"])
         self.assertFalse(self.e.file.dirty)
 
+    def thumb(self, n, mod=Qt.NoModifier):
+        self.e.grid.set_current(n)
+        QTest.mouseClick(self.e.grid.viewport(), Qt.LeftButton, mod, self.e.grid.cell(n).center())
+
+    def test_page_buttons_follow_the_page_being_read(self):
+        self.open(8)
+        g = self.e.grid
+        self.thumb(7)
+        self.settle()
+        self.assertEqual(g.pages(), [7])
+        self.c.go_to(3)
+        self.settle()
+        self.e.delete_pages()
+        self.assertEqual(self.names(), ["1", "2", "3", "5", "6", "7", "8"])
+        self.assertIn("Page 4 deleted", self.w.toast.text.text())
+        for act in (self.e.insert_blank, lambda: self.e.move_pages([0], 2)):
+            act()
+            self.assertTrue(g.chosen)
+            self.c.go_to(5)
+            self.settle()
+            self.assertEqual(g.pages(), [5])
+        self.thumb(0)
+        self.thumb(1, Qt.ControlModifier)   # picked on purpose
+        self.c.go_to(5)
+        self.settle()
+        self.assertEqual(g.pages(), [0, 1])
+        self.e.undo()
+        self.assertEqual(g.pages(), [self.c.current])
+        self.thumb(6)
+        self.e.save()
+        self.open(3)
+        self.thumb(1, Qt.ShiftModifier)
+        self.assertEqual(g.pages(), [0, 1])
+        self.e.find()
+        self.key(Qt.Key_Down, Qt.ControlModifier)
+        self.assertEqual(self.names(), ["1", "2", "3"])
+
+    def test_glide_ends_when_a_tool_is_chosen(self):
+        self.open(8)
+        self.thumb(3)
+        self.key(Qt.Key_X)
+        self.settle()
+        self.assertEqual((self.c.current, self.e.grid.pages()), (3, [3]))
+
     def test_drop_between_pages(self):
         self.open(4)
         self.e.organize(True)

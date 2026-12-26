@@ -114,6 +114,7 @@ class Editor(QWidget):
         c.placed.connect(lambda: self.set_tool("select"))
         c.tool_done.connect(lambda: self.set_tool("select"))
         c.selected.connect(self._selection)
+        c.verticalScrollBar().valueChanged.connect(self._read_on, Qt.QueuedConnection)   # zooming passes other places on its way
         self.grid.opened.connect(lambda n: c.go_to(n))
         self.grid.moved.connect(self.move_pages)
         self.grid.menu.connect(self.page_menu)
@@ -249,7 +250,7 @@ class Editor(QWidget):
         self.file, self.warned = file, False
         self.canvas.forget()
         self.grid.doc = None
-        self.grid.chosen, self.grid.current = set(), 0
+        self.grid.chosen, self.grid.current, self.grid.anchor = set(), 0, 0
         self.assistant.reset()
         self._find_close()
         self.canvas.fit = "width"
@@ -287,6 +288,11 @@ class Editor(QWidget):
         self.number.setValue(n + 1)
         self.number.blockSignals(False)
         self.grid.set_current(n)
+
+    def _read_on(self):
+        """The page buttons work on a page that was only clicked while it is in sight, then on the one being read."""
+        if self.grid.passing and not self.organizing and not self.grid.chosen & set(self.canvas.visible(self.canvas.goal)):
+            self.grid.choose([])
 
     # ---- changing ----
     def change(self, work, touched=None, message=""):
@@ -351,6 +357,7 @@ class Editor(QWidget):
             return
         page = step(self.canvas.current)
         if page is not None:
+            self.grid.choose([])   # the same numbers may be other pages now
             self.show_doc()
             if page != self.canvas.current:
                 self.canvas.go_to(page)
@@ -570,10 +577,12 @@ class Editor(QWidget):
     def move_pages(self, pages, before):
         spot = []
         if self.change(lambda doc: spot.append(edit.move_pages(doc, pages, before))):
-            self.grid.choose(range(spot[0], spot[0] + len(pages)))
+            self.grid.choose(range(spot[0], spot[0] + len(pages)), len(pages) == 1)
             self.canvas.go_to(spot[0])
 
     def shift(self, step):
+        if isinstance(QApplication.focusWidget(), (QLineEdit, QTextEdit, QPlainTextEdit, QSpinBox)):
+            return   # there the same keys move the cursor
         pages = self.grid.pages()
         before = pages[0] - 1 if step < 0 else pages[-1] + 2
         if 0 <= before <= len(self.file.doc):
@@ -595,7 +604,7 @@ class Editor(QWidget):
         if self.change(lambda doc: doc.delete_pages(pages)):
             self.grid.choose([])
             self.said.emit(keys(f"{len(pages)} pages deleted. Ctrl+Z brings them back." if len(pages) > 1
-                                else "Page deleted. Ctrl+Z brings it back."), "trash")
+                                else f"Page {pages[0] + 1} deleted. Ctrl+Z brings it back."), "trash")
 
     def duplicate(self):
         pages = self.grid.pages()
@@ -631,6 +640,7 @@ class Editor(QWidget):
         after = self.grid.pages()[-1]
         r = self.file.doc[after].rect
         if self.change(lambda doc: doc.new_page(after + 1, r.width, r.height)):
+            self.grid.choose([after + 1], True)
             self.canvas.go_to(after + 1)
 
     def insert_file(self):
@@ -650,6 +660,7 @@ class Editor(QWidget):
                 add_image(other, path, {"size": "A4"})
             doc.insert_pdf(other, start_at=after + 1)
         if self.change(insert):
+            self.grid.choose([after + 1], True)
             self.canvas.go_to(after + 1)
 
     def page_menu(self, pos):

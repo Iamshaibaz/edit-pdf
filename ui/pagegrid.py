@@ -24,6 +24,7 @@ class PageGrid(QAbstractScrollArea):
         self.setAcceptDrops(True)
         self.doc, self.pics, self.current = None, {}, 0
         self.chosen, self.anchor, self.wide, self.press, self.drop = set(), 0, 132, None, None
+        self.passing = False   # the choice only counts while its page is in sight
         self.timer = QTimer(self, singleShot=True, interval=0, timeout=self._draw_next)
         self.verticalScrollBar().valueChanged.connect(lambda: (self.viewport().update(), self.timer.start()))
 
@@ -34,7 +35,7 @@ class PageGrid(QAbstractScrollArea):
             self.pics.pop(n, None)
         self.doc = doc
         self.chosen = {n for n in self.chosen if n < len(doc)}
-        self.current = min(self.current, len(doc) - 1)
+        self.current, self.anchor = min(self.current, len(doc) - 1), min(self.anchor, len(doc) - 1)
         self._measure()
         self.timer.start()
         self.viewport().update()
@@ -156,8 +157,8 @@ class PageGrid(QAbstractScrollArea):
     def selectAll(self):
         self.choose(range(len(self.doc)) if self.doc else ())
 
-    def choose(self, pages):
-        self.chosen = set(pages)
+    def choose(self, pages, passing=False):
+        self.chosen, self.passing = set(pages), passing
         self.changed.emit()
         self.viewport().update()
 
@@ -167,7 +168,7 @@ class PageGrid(QAbstractScrollArea):
             return self.choose([])
         if e.button() == Qt.RightButton:
             if n not in self.chosen:
-                self.choose([n])
+                self.choose([n], True)
                 self.anchor = n
             self.opened.emit(n)
             self.menu.emit(e.globalPosition().toPoint())
@@ -181,13 +182,13 @@ class PageGrid(QAbstractScrollArea):
         else:
             self.anchor = n
             if n not in self.chosen:
-                self.choose([n])
+                self.choose([n], True)
             self.opened.emit(n)
 
     def mouseReleaseEvent(self, e):
         n = self.at(e.position().toPoint())
         if self.press and n is not None and not e.modifiers() and len(self.chosen) > 1 and e.button() == Qt.LeftButton:
-            self.choose([n])
+            self.choose([n], True)
         self.press = None
 
     def mouseMoveEvent(self, e):
@@ -197,7 +198,7 @@ class PageGrid(QAbstractScrollArea):
         if n is None:
             return
         if n not in self.chosen:
-            self.choose([n])
+            self.choose([n], True)
         drag, data = QDrag(self), QMimeData()
         data.setData(MIME, b"pages")
         drag.setMimeData(data)
@@ -262,7 +263,7 @@ class PageGrid(QAbstractScrollArea):
             self.selectAll()
         elif step and self.doc:
             n = max(0, min(len(self.doc) - 1, self.current + step))
-            self.choose([n])
+            self.choose([n], True)
             self.anchor = n
             self.opened.emit(n)
         else:
