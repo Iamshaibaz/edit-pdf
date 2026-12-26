@@ -5,12 +5,14 @@ from pathlib import Path
 
 import pymupdf
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QAction, QActionGroup, QIcon, QImage, QKeySequence, QPen, QPixmap
+from PySide6.QtGui import QAction, QActionGroup, QIcon, QImage, QKeySequence, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QGraphicsPixmapItem, QGraphicsRectItem,
-    QGraphicsScene, QGraphicsView, QInputDialog, QLabel, QListWidget,
+    QApplication, QFileDialog, QGraphicsPixmapItem, QGraphicsPolygonItem,
+    QGraphicsRectItem, QGraphicsScene, QGraphicsView, QInputDialog, QLabel, QListWidget,
     QMainWindow, QMessageBox, QSplitter, QToolBar,
 )
+
+import textedit
 
 HIGHLIGHT = (1, 0.9, 0)
 FONT_SIZE = 14
@@ -34,8 +36,13 @@ class PageView(QGraphicsView):
         self.setFrameShape(QGraphicsView.NoFrame)
         self.start = None
         self.band = None
+        self.outline = QGraphicsPolygonItem()   # the line the Edit text tool would open
+        self.outline.setPen(QPen(Qt.blue, 1))
+        self.scene().addItem(self.outline)
+        self.setMouseTracking(True)
 
     def set_pixmap(self, pm):
+        self.outline.setPolygon(QPolygonF())
         self.item.setPixmap(pm)
         self.scene().setSceneRect(QRectF(pm.rect()))
 
@@ -52,6 +59,9 @@ class PageView(QGraphicsView):
         if self.band is not None:
             cur = self.mapToScene(e.position().toPoint())
             self.band.setRect(QRectF(self.start, cur).normalized())
+        elif self.win.tool == "edit":
+            self.outline.setPolygon(
+                self.win.outline_at(self.mapToScene(e.position().toPoint())))
         else:
             super().mouseMoveEvent(e)
 
@@ -84,6 +94,7 @@ class EditPDF(QMainWindow):
         self.tool = "pan"
         self.undo_stack = []
         self.dirty = False
+        self.lines = None   # text lines of the page on screen, found when first needed
 
         self.thumbs = QListWidget()
         self.thumbs.setIconSize(QSize(110, 150))
@@ -143,7 +154,7 @@ class EditPDF(QMainWindow):
         self.addToolBar(tb)
         group = QActionGroup(self)
         for name, label, key in [
-            ("pan", "Hand", "H"), ("text", "Add text", "T"),
+            ("pan", "Hand", "H"), ("edit", "Edit text", "X"), ("text", "Add text", "T"),
             ("highlight", "Highlight", "L"), ("erase", "Erase area", "E"),
         ]:
             a = self.act(label, [key], lambda _=False, n=name: self.set_tool(n), None, tb)
@@ -155,6 +166,7 @@ class EditPDF(QMainWindow):
 
     def set_tool(self, name):
         self.tool = name
+        self.view.outline.setPolygon(QPolygonF())
         self.view.setDragMode(
             QGraphicsView.ScrollHandDrag if name == "pan" else QGraphicsView.NoDrag)
         self.view.viewport().setCursor(
@@ -250,6 +262,8 @@ class EditPDF(QMainWindow):
         p1 = pymupdf.Point(a.x() / s, a.y() / s) * page.derotation_matrix
         p2 = pymupdf.Point(b.x() / s, b.y() / s) * page.derotation_matrix
         rect = pymupdf.Rect(p1, p2).normalize()
+        if self.tool == "edit":
+            return self.edit_text(p2)
         if self.tool == "text":
             text, ok = QInputDialog.getMultiLineText(self, "Add text", "Text:")
             if not ok or not text.strip():
@@ -266,6 +280,64 @@ class EditPDF(QMainWindow):
             page.add_redact_annot(rect, fill=(1, 1, 1))
             page.apply_redactions()
         self.refresh(thumb=True)
+
+    def page_lines(self):
+        if self.lines is None:
+            self.lines = textedit.page_lines(self.doc[self.page_no])
+        return self.lines
+
+    def outline_at(self, pos):
+        """Box around the text line under the mouse, in view coordinates."""
+        if self.doc is None:
+            return QPolygonF()
+        page = self.doc[self.page_no]
+        point = pymupdf.Point(pos.x() / self.zoom, pos.y() / self.zoom) * page.derotation_matrix
+        line = textedit.line_at(self.page_lines(), point)
+        if line is None:
+            return QPolygonF()
+        r = (line.bbox * page.rotation_matrix).normalize() * self.zoom
+        return QPolygonF(QRectF(r.x0, r.y0, r.width, r.height))
+
+    def edit_text(self, point):
+        line = textedit.line_at(self.page_lines(), point)
+        if line is None:
+            if self.page_lines():
+                self.status.setText("No text there. Point at a line until a blue box appears.")
+            else:
+                QMessageBox.information(
+                    self, "Edit-PDF", "This page has no editable text. It is probably a "
+                    "scan, which is a picture of the page.")
+            return
+        dlg = QInputDialog(self)
+        dlg.setWindowTitle("Edit text")
+        dlg.setLabelText("Change the text (leave empty to delete the line):")
+        dlg.setTextValue(line.text)
+        dlg.resize(700, dlg.sizeHint().height())
+        if not dlg.exec() or dlg.textValue() == line.text:
+            return
+        was_dirty = self.dirty
+        self.change()
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            res = textedit.replace_line(
+                self.undo_stack[-1][0], self.page_no, line, dlg.textValue())
+        except Exception as ex:
+            self.undo_stack.pop()
+            self.dirty = was_dirty
+            QApplication.restoreOverrideCursor()
+            why = str(ex) if isinstance(ex, textedit.EditError) else f"Could not edit this text:\n{ex}"
+            QMessageBox.warning(self, "Edit-PDF", why)
+            return
+        QApplication.restoreOverrideCursor()
+        self.doc = res.doc
+        self.refresh(thumb=True)
+        notes = []
+        if res.scale < 1:
+            notes.append(f"text shrunk to {round(res.scale * 100)}% to fit")
+        if res.substitutes:
+            notes.append("similar font used: " + ", ".join(res.substitutes))
+        if notes:
+            self.status.setText(self.status.text() + "   Edited; " + "; ".join(notes))
 
     def rotate(self, deg):
         if self.doc is None:
@@ -351,6 +423,7 @@ class EditPDF(QMainWindow):
         self.thumbs.item(i).setIcon(QIcon(pm))
 
     def refresh(self, thumb=False):
+        self.lines = None
         if self.doc is None:
             self.setWindowTitle("Edit-PDF")
             return
