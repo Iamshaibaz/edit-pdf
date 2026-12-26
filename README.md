@@ -17,6 +17,9 @@ Paste this into a terminal. The same command also updates it.
 curl -fsSL https://raw.githubusercontent.com/Iamshaibaz/edit-pdf/main/install.sh | bash
 ```
 
+> [!NOTE]
+> The first release is on its way. Until it's here, the command works on Linux only, with `bash -s -- --ref main` in place of `bash`.
+
 - **macOS** 14 (Sonoma) or newer, on Apple silicon or Intel. No password needed.
 - **Linux**: Debian 13, Ubuntu 24.04 and newer, Fedora, openSUSE, Arch and their relatives, on 64-bit Intel, AMD or ARM. If `curl` is missing, put `wget -qO-` in place of `curl -fsSL`.
 
