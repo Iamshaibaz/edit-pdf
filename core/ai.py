@@ -10,6 +10,7 @@ import math
 import re
 import unicodedata
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import pymupdf
@@ -30,6 +31,14 @@ class NoModel(ToolError):
 
 class CutShort(ToolError):
     """The model stopped in the middle, because its answer got too long."""
+
+
+def at_home(server):
+    """Whether the model runs on this computer, so that the PDF's text never leaves it."""
+    try:
+        return urllib.parse.urlsplit(server).hostname in ("localhost", "127.0.0.1", "::1")
+    except ValueError:   # not an address
+        return False
 
 
 def _get(url):
@@ -54,6 +63,8 @@ def loaded_model(server=DEFAULT):
                     raise NoModel("The AI server is running, but no model is loaded. Start one there, then try again.")
         return models[0]["id"]
     except (OSError, ValueError, IndexError, KeyError):
+        if not at_home(server):
+            raise NoModel(f"The AI server at {server} doesn't answer or has no model loaded.") from None
         raise NoModel("The AI tools use a model on this computer, so your PDF stays private. "
                       "Start LM Studio, load a model and turn on its server, then try again.") from None
 
@@ -302,4 +313,4 @@ def translate(job):
         except Exception:
             pass
         job.save(doc, job.out(path, f" - {language}"))
-    job.note("Translated by the AI model on this computer. Check important parts before relying on it.")
+    job.note(f"Translated by the AI model {'on this computer' if at_home(server) else f'at {server}'}. Check important parts before relying on it.")

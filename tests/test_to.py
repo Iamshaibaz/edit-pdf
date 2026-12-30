@@ -44,7 +44,8 @@ class ToPdf(ToolCase):
             def do_GET(self):
                 kind, data, *more = pages.get(self.path, ("text/html", b""))
                 self.send_response(200)
-                self.send_header("Content-Type", kind)
+                for name, value in {"Content-Type": kind, **(more[0] if more else {})}.items():
+                    self.send_header(name, value)
                 self.end_headers()
                 self.wfile.write(data)
         server = Server(("127.0.0.1", 0), Pages)
@@ -244,7 +245,6 @@ hello
         self.assertEqual(bill.name, "Fruit report.pdf")
         self.assertEqual(bill.read_bytes(), (self.dir / "report.pdf").read_bytes())
 
-    def test_html_file_reads_no_other_files_and_calls_nobody(self):
     def test_web_page_that_is_drawn_late(self):   # as on a slow computer
         url = self.serve({"/": ("text/html", b"""<p>Shop</p><div style="height:3000px"></div><p id=late>not there yet</p><script>
             new IntersectionObserver(seen => { if (seen[0].isIntersecting) late.textContent = 'seen on scrolling' }).observe(late)
@@ -262,6 +262,7 @@ hello
             with self.assertRaisesRegex(ToolError, "as root"):
                 self.run_tool("web-pdf", address="http://127.0.0.1:9/")
 
+    def test_html_file_reads_no_other_files_and_calls_nobody(self):
         url = self.serve({})
         self.file("red.png", picture())
         self.file("inner.html", "inner page")
@@ -398,6 +399,18 @@ class Ai(ToolCase):
             ai.loaded_model(self.url)
         with self.assertRaisesRegex(ToolError, "Start LM Studio"):
             ai.loaded_model("http://127.0.0.1:9")
+
+    def test_says_where_the_model_runs(self):
+        for server, home in (("http://localhost:1234", True), ("http://127.0.0.1:1234", True), ("http://[::1]:1234", True),
+                             ("http://192.168.1.5:1234", False), ("https://localhost.example.com", False), ("http://[1", False), ("", False)):
+            self.assertEqual(ai.at_home(server), home, server)
+        with self.assertRaisesRegex(ToolError, "at http://far.invalid:9 doesn't answer"):
+            ai.loaded_model("http://far.invalid:9")
+        self.run_tool("translate", self.report(pages=1), language="Hindi", server=self.url)
+        self.assertIn("on this computer", self.job.notes[-1])
+        with mock.patch.object(ai, "at_home", return_value=False):
+            self.run_tool("translate", self.report(pages=1), language="Hindi", server=self.url)
+        self.assertIn(f"at {self.url}.", self.job.notes[-1])
 
     def test_translate_keeps_layout(self):
         doc = self.pdf("translate", self.report(pages=1), language="Hindi", server=self.url)

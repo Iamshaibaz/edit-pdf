@@ -53,7 +53,8 @@ class Assistant(QFrame):
         row.addWidget(self.send)
         col.addLayout(row)
         foot = QHBoxLayout()
-        foot.addWidget(label("Runs on this computer. Check answers.", "small"), 1)
+        self.runs = label("", "small")
+        foot.addWidget(self.runs, 1)
         foot.addWidget(button("Server", self.set_server, "link"))
         col.addLayout(foot)
         self.bottom = QTimer(self, singleShot=True, interval=30,
@@ -68,15 +69,26 @@ class Assistant(QFrame):
         return QSettings().value("ai_server", ai.DEFAULT)
 
     def set_server(self):
-        text, ok = QInputDialog.getText(self, "AI server", "Address of LM Studio or a compatible server:", text=self.server())
-        if ok and text.strip():
-            QSettings().setValue("ai_server", text.strip().rstrip("/").removesuffix("/v1"))
+        text, ok = QInputDialog.getText(self, "AI server", "Address of LM Studio or a compatible server.\n"
+                                        "If it is on another computer, the text of your PDFs is sent there.", text=self.server())
+        text = text.strip().rstrip("/").removesuffix("/v1")
+        if ok and text:
+            QSettings().setValue("ai_server", text if "://" in text else f"http://{text}")
+            self._say_where()
+
+    def _say_where(self):
+        home = ai.at_home(self.server())
+        self.runs.setText(f"Runs on {'this' if home else 'another'} computer. Check answers.")
+        self.hint.setText("Ask a question, or get a summary. " + (
+            "This uses the model you have loaded in LM Studio; nothing is sent online." if home else
+            f"The text of the PDF is sent to the AI server at {self.server()}."))
 
     def reset(self):
         self.halt()
         self.history = []
         clear(self.talk)
-        self._bubble("Ask a question, or get a summary. This uses the model you have loaded in LM Studio; nothing is sent online.", "hint")
+        self.hint = self._bubble("", "hint")
+        self._say_where()
 
     def _bubble(self, text, who):
         w = label(text, "dim" if who == "hint" else who, wrap=True)

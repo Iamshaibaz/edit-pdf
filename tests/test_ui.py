@@ -867,6 +867,20 @@ class Ui(ToolCase):
             a.summarize()
             wait(lambda: a.stop_ is None)
         self.assertIn("LM Studio", a.reply.text())
+        self.assertIn("this computer", a.runs.text())
+        self.assertIn("nothing is sent", a.hint.text())
+        for typed, saved in ((" 192.168.1.5:1234/v1/ ", "http://192.168.1.5:1234"), ("https://ai.example.com/", "https://ai.example.com"), ("[1", "http://[1")):
+            with mock.patch.object(QInputDialog, "getText", return_value=(typed, True)):
+                a.set_server()
+            self.assertEqual(a.server(), saved)
+            self.assertIn("another computer", a.runs.text())
+            self.assertIn(f"sent to the AI server at {saved}.", a.hint.text())
+        with mock.patch.object(QInputDialog, "getText", return_value=("", True)):   # nothing typed: it stays as it was
+            a.set_server()
+        self.assertEqual(a.server(), "http://[1")
+        QSettings().remove("ai_server")
+        a.reset()
+        self.assertIn("this computer", a.runs.text())
 
 
 if __name__ == "__main__":

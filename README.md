@@ -67,7 +67,7 @@ Find, undo, save and zoom have the usual keys, with ⌘ on a Mac and Ctrl on Lin
 ## Good to know
 
 - **Your originals are safe.** Tools save new files next to the original and never replace one. Only Save in the editor changes the open file, and a password stays on it.
-- **AI stays on your computer, too.** These three tools use a model that you have loaded in [LM Studio](https://lmstudio.ai) or a compatible program. Blue Pencil never loads one itself.
+- **AI stays on your computer, too.** These three tools use a model that you have loaded in [LM Studio](https://lmstudio.ai) or a compatible program. Blue Pencil never loads one itself. Only if you enter the address of another computer under **Server**, the text of the PDF is sent there.
 - **Redact words** also covers form answers, notes, links, bookmarks and document details. It can't look into pictures and attached files, and can miss a word that is split over two lines, so check the result before you share it.
 - **Text recognition** knows English, Hindi, Telugu, Tamil, Kannada, Malayalam, Marathi, Bengali, Urdu, Gujarati, Punjabi, Arabic, French, German, Spanish, Italian, Portuguese, Russian, Japanese, Korean and simplified Chinese.
 - **Scanning** works with SANE on Linux. On a Mac, Image Capture opens for it.
