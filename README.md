@@ -24,7 +24,7 @@ The command brings everything along, so there is nothing else to install: Python
 
 - Leave out LibreOffice, and on Linux the other packages from your distribution: put `bash -s -- --no-deps` in place of `bash`.
 - Remove Blue Pencil: put `bash -s -- --uninstall` in place of `bash`. Your settings and saved signatures stay.
-- Without a terminal, on a Mac: get the disk image for [Apple silicon](https://github.com/Iamshaibaz/edit-pdf/releases/latest/download/Blue-Pencil-Apple-silicon.dmg) or [Intel](https://github.com/Iamshaibaz/edit-pdf/releases/latest/download/Blue-Pencil-Intel.dmg). macOS asks once about an app from a browser: allow it under System Settings › Privacy & Security › **Open Anyway**. For Office files, also get [LibreOffice](https://www.libreoffice.org).
+- Without a terminal, on a Mac: get the disk image for [Apple silicon](https://github.com/Iamshaibaz/edit-pdf/releases/latest/download/Blue-Pencil-Apple-silicon.dmg) or [Intel](https://github.com/Iamshaibaz/edit-pdf/releases/latest/download/Blue-Pencil-Intel.dmg). The first time, macOS won't open an app from a browser: click **Done**, then go to System Settings › Privacy & Security, scroll down and click **Open Anyway**. For Office files, also get [LibreOffice](https://www.libreoffice.org).
 
 ## What it does
 
@@ -92,6 +92,7 @@ python3 -m venv .venv
 
 | Command | Does |
 | --- | --- |
+| `packaging/ocr-languages.sh tessdata` | gets the files for text recognition |
 | `./run-tests` | runs all tests |
 | `packaging/build-mac.sh` | builds the Mac app and its disk image in `dist/`; needs a Mac, [uv](https://docs.astral.sh/uv) and Apple's command line tools |
 | `EDIT_PDF_FROM=dist bash install.sh` | installs what you built. On Linux it is `EDIT_PDF_FROM=.`, for the code in this folder |
@@ -102,4 +103,4 @@ To publish a version, change it in `VERSION` and push a tag such as `v1.0.1`. Gi
 
 ## Licence
 
-[GNU AGPL 3.0](LICENSE). You may use, change and share Blue Pencil for free. Whoever gets a changed version from you must get its source code and the same rights. [What it is made of](THIRD-PARTY.md)
+[GNU AGPL 3.0](LICENSE). You may use, change and share Blue Pencil for free. Whoever gets it from you, changed or not, must also get its source code and the same rights. So must people who use your changed version over a network. [What it is made of](THIRD-PARTY.md)

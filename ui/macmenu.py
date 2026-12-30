@@ -116,5 +116,7 @@ def show_about(window):
     box.setText(f"{window.NAME} {version()}".strip())
     box.setInformativeText("Edit PDF files and convert them to and from other formats.\n"
                            "Your files stay on this computer.\n\n"
-                           "Free software under the GNU AGPL 3.0, without any warranty.")
+                           "\u00a9 2026 the authors of Blue Pencil. You may share and change this app under the GNU AGPL 3.0. "
+                           "It comes without any warranty.\n"
+                           f"Licence and source code: {PAGE.removeprefix('https://')}")
     box.exec()

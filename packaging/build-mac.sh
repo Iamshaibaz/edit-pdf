@@ -28,7 +28,7 @@ find "$APP" -name "v8_context_snapshot.$OTHER.bin" -delete
 
 say "The app itself"
 RES="$APP/Contents/Resources"
-cp -R editpdf.py VERSION LICENSE THIRD-PARTY.md core ui "$RES/"
+cp -R editpdf.py VERSION LICENSE THIRD-PARTY.md licences core ui "$RES/"
 mkdir "$RES/icon" "$RES/tessdata"
 cp icon/edit-pdf.icns "$RES/"
 cp icon/edit-pdf.png "$RES/icon/"

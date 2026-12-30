@@ -274,7 +274,7 @@ Install them yourself, then run this again with 'bash -s -- --no-deps' in place 
   "$TMP/uv/uv" pip install --quiet --python "$py" --break-system-packages --only-binary :all: --no-deps -r "$TMP/src/packaging/packages.txt" \
     || die "the packages couldn't be installed, so nothing was changed."
   cp -R "$TMP/src/core" "$TMP/src/ui" "$TMP/src/icon" "$TMP/src/editpdf.py" "$TMP/src/VERSION" "$TMP/src/LICENSE" \
-    "$TMP/src/THIRD-PARTY.md" "$NEW/"
+    "$TMP/src/THIRD-PARTY.md" "$TMP/src/licences" "$NEW/"
   sh "$TMP/src/packaging/ocr-languages.sh" "$NEW/tessdata" \
     || say "The files for text recognition couldn't be downloaded. Run this command again later to get them."
   (cd "$NEW" && QT_QPA_PLATFORM=offscreen "$py" -c 'import ui.window, core.webpage, PySide6.QtWidgets as w; w.QApplication([])') \
