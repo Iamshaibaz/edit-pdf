@@ -7,6 +7,7 @@ import socketserver
 import subprocess
 import sys
 import threading
+import time
 import unittest
 import urllib.request
 import zipfile
@@ -41,7 +42,7 @@ class ToPdf(ToolCase):
                 pass
 
             def do_GET(self):
-                kind, data = pages.get(self.path, ("text/html", b""))
+                kind, data, *more = pages.get(self.path, ("text/html", b""))
                 self.send_response(200)
                 self.send_header("Content-Type", kind)
                 self.end_headers()
@@ -244,6 +245,23 @@ hello
         self.assertEqual(bill.read_bytes(), (self.dir / "report.pdf").read_bytes())
 
     def test_html_file_reads_no_other_files_and_calls_nobody(self):
+    def test_web_page_that_is_drawn_late(self):   # as on a slow computer
+        url = self.serve({"/": ("text/html", b"""<p>Shop</p><div style="height:3000px"></div><p id=late>not there yet</p><script>
+            new IntersectionObserver(seen => { if (seen[0].isIntersecting) late.textContent = 'seen on scrolling' }).observe(late)
+            document.startViewTransition(() => new Promise(go => setTimeout(go, 1500)))</script>""")})
+        self.assertIn("seen on scrolling", "".join(p.get_text() for p in self.pdf("web-pdf", address=url)))
+
+    def test_web_page_that_forbids_scripts(self):   # nothing there says when it has been drawn
+        url = self.serve({"/": ("text/html", b"<p>Only words</p>", {"Content-Security-Policy": "sandbox"})})
+        began = time.monotonic()
+        self.assertIn("Only words", self.pdf("web-pdf", address=url)[0].get_text())
+        self.assertLess(time.monotonic() - began, 20)
+
+    def test_web_page_as_root(self):   # Chromium doesn't start then
+        with mock.patch.object(to_pdf.os, "geteuid", return_value=0), mock.patch.object(to_pdf.sys, "platform", "linux"):
+            with self.assertRaisesRegex(ToolError, "as root"):
+                self.run_tool("web-pdf", address="http://127.0.0.1:9/")
+
         url = self.serve({})
         self.file("red.png", picture())
         self.file("inner.html", "inner page")

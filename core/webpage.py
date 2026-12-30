@@ -4,6 +4,7 @@ Ends with 0 when all is well, 3 when the page can't be loaded and 6 when it was 
 """
 import os
 import sys
+import time
 
 from PySide6.QtCore import QMarginsF, QTimer, QUrl
 from PySide6.QtGui import QPageLayout, QPageSize
@@ -20,6 +21,19 @@ LOOKS = (Info.ResourceTypeImage, Info.ResourceTypeStylesheet, Info.ResourceTypeS
          Info.ResourceTypeMedia, Info.ResourceTypeFavicon)
 FRAMES = (Info.ResourceTypeMainFrame, Info.ResourceTypeSubFrame)
 PATIENCE = 45000
+# Goes to a place on the page, and answers with the page's height once it has been drawn there, which takes a while on a slow computer.
+# Until then the answer is -1. Some pages forbid all scripts: there nothing ever calls back, and nothing waits for anybody to come.
+GO = """(top => {
+    const place = window.editPdfPlace ??= {asked: 0}
+    if (place.top !== top) {
+        Object.assign(place, {top, drawn: false})
+        scrollTo({top, behavior: 'instant'})
+        setTimeout(() => place.awake = true)
+        requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => place.drawn = place.top === top)))
+    }
+    if (place.drawn) return document.documentElement.scrollHeight
+    return place.awake || ++place.asked < 20 ? -1 : 0
+})(%d)"""
 # What a worker of a page reads never passes the guard, so there are none. A rule also holds for empty frames, which no script reaches.
 NO_WORKERS = """(() => {
     const [head, rule] = ["head", "meta"].map(name => document.createElementNS("http://www.w3.org/1999/xhtml", name))
@@ -83,27 +97,31 @@ def main(address, out, landscape):
     view.show()   # not on the screen, thanks to the platform above
     layout = QPageLayout(QPageSize(QPageSize.A4), QPageLayout.Landscape if landscape else QPageLayout.Portrait,
                          QMarginsF(12, 12, 12, 12), QPageLayout.Millimeter)
-    top, good, taken = 0, 0, []
-    scroll = QTimer(interval=60)   # much of a page only appears once somebody gets there
+    top, visit, began, good, taken = 0, 0, 0, 0, []
+    scroll = QTimer(singleShot=True, interval=30)   # much of a page only appears once somebody gets there
     settle = QTimer(singleShot=True, interval=1200)   # late pictures and scripts, or a page that forwards to another
     wait = QTimer(singleShot=True, interval=PATIENCE)
 
     def step():
-        nonlocal top
-        page.runJavaScript(f"scrollTo({{top: {top}, behavior: 'instant'}}); document.documentElement.scrollHeight", 0, reached)
-        top += 1000
+        page.runJavaScript(GO % top, QWebEngineScript.ApplicationWorld, lambda height, asked=visit: asked == visit and reached(height))
 
     def reached(height):
-        if scroll.isActive() and top >= min(height or 0, 60000):
-            scroll.stop()
+        nonlocal top
+        late = time.monotonic() - began > 20
+        if height == -1 and not late:
+            scroll.start()
+        elif top + 1000 < min(height or 0, 60000) and not late:
+            top += 1000
+            step()
+        else:
             page.runJavaScript("scrollTo({top: 0, behavior: 'instant'})")
             settle.start()
 
     def loaded(ok):
-        nonlocal top
+        nonlocal top, visit, began
         if ok:
             settle.stop()
-            top = 0
+            top, visit, began = 0, visit + 1, time.monotonic()
             scroll.start()
         else:   # the address of a PDF counts as a page that failed before it counts as a download
             QTimer.singleShot(400, lambda: taken or app.exit(3))
