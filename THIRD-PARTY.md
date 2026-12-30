@@ -5,7 +5,7 @@ The app brings these programs and libraries along, unchanged, but without the pa
 | Part | What it does here | Licence |
 | --- | --- | --- |
 | [PyMuPDF](https://pymupdf.readthedocs.io) and [MuPDF](https://mupdf.com) | read, show and write PDFs | AGPL-3.0 |
-| Inside MuPDF: FreeType, HarfBuzz, Leptonica, OpenJPEG, Little CMS, zxing-cpp, zint and others, and fonts such as Noto and Charis SIL | pictures, letters and barcodes in PDFs | [BSD, MIT, Apache-2.0, OFL-1.1 and others](licences/MuPDF.txt) |
+| Inside MuPDF: FreeType, HarfBuzz, Leptonica, OpenJPEG, Little CMS, zxing-cpp, zint and others, and the fonts Noto, Charis SIL, Droid Sans Fallback and those by URW | pictures, letters and barcodes in PDFs | [BSD, MIT, Apache-2.0, OFL-1.1 and others](licences/MuPDF.txt) |
 | [Tesseract](https://github.com/tesseract-ocr/tesseract), also inside MuPDF, and [its language files](https://github.com/tesseract-ocr/tessdata_fast) | reads text in scans | Apache-2.0 |
 | [Qt and Qt for Python](https://doc.qt.io/qtforpython-6/), with Qt WebEngine | the window, and web pages | LGPL-3.0; [what Qt itself uses](https://doc.qt.io/qt-6/licenses-used-in-qt.html); the Chromium in Qt WebEngine: [BSD, LGPL-2.1 and others](https://doc.qt.io/qt-6/qtwebengine-licensing.html) |
 | [Python](https://www.python.org) | runs the app | PSF-2.0; [OpenSSL and others in it](https://docs.python.org/3.13/license.html): Apache-2.0, MIT, BSD |
