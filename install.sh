@@ -180,7 +180,8 @@ packages() {  # LibreOffice, Ghostscript, scanning and fonts, then what Qt needs
       for name in libasound2 libglib2.0-0 libminizip1; do  # newer releases add t64 to these names
         if apt-cache show "${name}t64" >/dev/null 2>&1; then needs+=("${name}t64"); else needs+=("$name"); fi
       done
-      as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+      # It waits for up to five minutes if the computer is just installing its own updates.
+      as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends -o DPkg::Lock::Timeout=300 \
         ca-certificates $office ghostscript sane-utils fontconfig fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea \
         libegl1 libgl1 libgbm1 libdbus-1-3 libfontconfig1 libgssapi-krb5-2 libice6 liblcms2-2 libnss3 libopus0 libsm6 libsnappy1v5 \
         libwayland-client0 libwayland-cursor0 libwayland-egl1 libwebp7 libwebpdemux2 libwebpmux3 libx11-xcb1 libxcb-cursor0 \
@@ -192,7 +193,8 @@ packages() {  # LibreOffice, Ghostscript, scanning and fonts, then what Qt needs
         sane-backends-drivers-scanners fontconfig liberation-fonts google-carlito-fonts \
         google-crosextra-caladea-fonts "${needs[@]}" ;;
     *" arch "*|*" archlinux "*)
-      as_root pacman -S --needed --noconfirm libreoffice-fresh ghostscript sane fontconfig ttf-liberation ttf-carlito ttf-caladea \
+      office=libreoffice-fresh; ! command -v soffice >/dev/null 2>&1 || office=""  # Arch has two, and only one can be there
+      as_root pacman -S --needed --noconfirm $office ghostscript sane fontconfig ttf-liberation ttf-carlito ttf-caladea \
         alsa-lib dbus glib2 krb5 lcms2 libglvnd libice libsm libwebp libxcomposite libxdamage libxfixes libxkbcommon-x11 libxkbfile \
         libxrandr libxtst mesa minizip nss opus snappy wayland xcb-util xcb-util-cursor xcb-util-image xcb-util-keysyms \
         xcb-util-renderutil xcb-util-wm \
@@ -271,7 +273,8 @@ Install them yourself, then run this again with 'bash -s -- --no-deps' in place 
   py="$NEW/python/bin/python3.13"
   "$TMP/uv/uv" pip install --quiet --python "$py" --break-system-packages --only-binary :all: --no-deps -r "$TMP/src/packaging/packages.txt" \
     || die "the packages couldn't be installed, so nothing was changed."
-  cp -R "$TMP/src/core" "$TMP/src/ui" "$TMP/src/icon" "$TMP/src/editpdf.py" "$TMP/src/VERSION" "$NEW/"
+  cp -R "$TMP/src/core" "$TMP/src/ui" "$TMP/src/icon" "$TMP/src/editpdf.py" "$TMP/src/VERSION" "$TMP/src/LICENSE" \
+    "$TMP/src/THIRD-PARTY.md" "$TMP/src/licences" "$NEW/"
   sh "$TMP/src/packaging/ocr-languages.sh" "$NEW/tessdata" \
     || say "The files for text recognition couldn't be downloaded. Run this command again later to get them."
   (cd "$NEW" && QT_QPA_PLATFORM=offscreen "$py" -c 'import ui.window, core.webpage, PySide6.QtWidgets as w; w.QApplication([])') \

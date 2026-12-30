@@ -11,7 +11,7 @@ from pathlib import Path
 import pymupdf
 
 from . import draw, edit, layers, spoken
-from .job import ToolError, color, is_pdf, page_list
+from .job import ToolError, color, is_pdf, only_pictures, page_list, plural
 from .system import ROOT, program
 from .upright import set_crop, upright
 
@@ -228,7 +228,7 @@ def repair(job):
         # Not clean=True: it gives new objects the numbers of lost ones, so damaged pages would show parts of others.
         job.save(doc, job.out(path, " - repaired"), garbage=4)
         lost, part = (", ".join(str(p + 1) for p, much in enumerate(left) if much == how) for how in (0, 0.5))
-        job.note(f"{path.name}: {len(doc)} pages recovered" + (f", but these could not be read: {lost}" if lost else "") +
+        job.note(f"{path.name}: {plural(len(doc), 'page')} recovered" + (f", but these could not be read: {lost}" if lost else "") +
                  (f". Something is missing on these: {part}" if part else ""))
 
 
@@ -296,7 +296,7 @@ def ocr(job):
             job.note(f"{path.name} already has text, or no words were found, so no new file was made.")
             continue
         job.save(doc, job.out(path, " - searchable"))
-        job.note(f"{path.name}: {words} words recognised")
+        job.note(f"{path.name}: {plural(words, 'word')} recognised")
 
 
 def grayscale(job):
@@ -605,7 +605,7 @@ def redact(job):
                     pymupdf.mupdf.pdf_dict_dels(pymupdf.mupdf.pdf_new_indirect(pymupdf._as_pdf_document(doc), x, 0), key)
                     hits += 1
         if pictures:
-            job.note(f"{path.name}: {pictures} pages are pictures, where words can't be found. "
+            job.note(f"{path.name}: {only_pictures(pictures)}, where words can't be found. "
                      "Run OCR PDF first, or cover them with the Redact tool in the editor.")
         if doc.embfile_count():
             job.note(f"{path.name}: the files attached to it were not searched.")
@@ -617,7 +617,7 @@ def redact(job):
         doc.set_metadata({k: any_word.sub("", v) for k, v in details.items()})
         doc.del_xml_metadata()
         job.save(doc, job.out(path, " - redacted"), garbage=4)
-        job.note(f"{path.name}: removed in {hits} places. Check the result before sharing it.")
+        job.note(f"{path.name}: removed in {plural(hits, 'place')}. Check the result before sharing it.")
 
 
 def _middle(q):
@@ -718,9 +718,9 @@ def compare(job):
             for box in marks[side].get(n, []):
                 sheet.draw_rect(box + (x, 30, x, 30), color=None, fill=tint, fill_opacity=0.35)
     if pictures:
-        job.note(f"{pictures} pages are pictures without text and could not be compared. Run OCR PDF on them first.")
+        job.note(f"{only_pictures(pictures)} without text and could not be compared. Run OCR PDF first.")
     if any(layered):
         layers.keep(out)
     job.save(out, job.out(job.files[1], " - compared"))
-    job.note(f"{changes} differences found: removed words are red on the left, added words green on the right."
+    job.note(f"{plural(changes, 'difference')} found: removed words are red on the left, added words green on the right."
              if changes else "The text of both files is the same.")

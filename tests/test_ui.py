@@ -867,6 +867,37 @@ class Ui(ToolCase):
             a.summarize()
             wait(lambda: a.stop_ is None)
         self.assertIn("LM Studio", a.reply.text())
+        self.assertIn("this computer", a.runs.text())
+        self.assertIn("nothing is sent", a.hint.text())
+        for typed, saved in ((" 192.168.1.5:1234/v1/ ", "http://192.168.1.5:1234"), ("https://ai.example.com/", "https://ai.example.com"), ("[1", "http://[1")):
+            with mock.patch.object(QInputDialog, "getText", return_value=(typed, True)):
+                a.set_server()
+            self.assertEqual(a.server(), saved)
+            self.assertIn("another computer", a.runs.text())
+            self.assertIn(f"sent to the AI server at {saved}.", a.hint.text())
+        a._bubble("https://" + "a" * 90 + ".example.com", "hint")   # too long for a line, but the rest stays readable
+        QTest.qWait(50)
+        self.assertEqual(a.scroll.widget().width(), a.scroll.viewport().width())
+        asked = []
+
+        def slowly(pages, history, question, server, text, stop):
+            asked.append(server)
+            while not stop():
+                time.sleep(0.01)
+            asked.append("stopped")
+        with mock.patch("core.ai.answer", slowly), mock.patch.object(QInputDialog, "getText", return_value=("[1", True)):
+            a.input.setText("Who reads this?")
+            a.ask()
+            wait(lambda: asked)
+            a.set_server()   # the old server must not get any more of the text
+            wait(lambda: len(asked) == 2)
+        self.assertIsNone(a.stop_)
+        with mock.patch.object(QInputDialog, "getText", return_value=("", True)):   # nothing typed: it stays as it was
+            a.set_server()
+        self.assertEqual(a.server(), "http://[1")
+        QSettings().remove("ai_server")
+        a.reset()
+        self.assertIn("this computer", a.runs.text())
 
 
 if __name__ == "__main__":

@@ -84,6 +84,14 @@ class Job:
         return self.write(path, doc.tobytes(**how))
 
 
+def plural(n, thing):
+    return f"{n} {thing}" if n == 1 else f"{n} {thing}s"
+
+
+def only_pictures(n):
+    return "1 page is a picture" if n == 1 else f"{n} pages are pictures"
+
+
 def page_list(text, count, repeat=False):
     """Page indexes for text such as "1-3, 5, 8-", "odd", "even" or "last"; each page once, unless it may repeat."""
     text = (text or "").strip().lower()
@@ -97,12 +105,12 @@ def page_list(text, count, repeat=False):
         elif m := re.fullmatch(r"(\d*)-(\d*)", part):
             a, b = int(m[1] or 1), int(m[2] or count)
             if not (1 <= a <= count and 1 <= b <= count):
-                raise ToolError(f'"{part}" is outside this PDF, which has {count} pages.')
+                raise ToolError(f'"{part}" is outside this PDF, which has {plural(count, "page")}.')
             found = range(a - 1, b) if a <= b else range(a - 1, b - 2, -1)
         elif part.isdigit() and 1 <= int(part) <= count:
             found = [int(part) - 1]
         elif part.isdigit():
-            raise ToolError(f"There is no page {part}. This PDF has {count} pages.")
+            raise ToolError(f"There is no page {part}. This PDF has {plural(count, 'page')}.")
         else:
             raise ToolError(f'"{part}" is not a page. Write pages like 1-3, 5, 8-.')
         pages += found
@@ -119,4 +127,4 @@ def is_pdf(path):
         return b"%PDF-" in f.read(1024)
 
 
-__all__ = ["Job", "ToolError", "page_list", "color", "is_pdf", "pymupdf"]
+__all__ = ["Job", "ToolError", "plural", "only_pictures", "page_list", "color", "is_pdf", "pymupdf"]

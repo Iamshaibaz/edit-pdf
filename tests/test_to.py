@@ -7,6 +7,7 @@ import socketserver
 import subprocess
 import sys
 import threading
+import time
 import unittest
 import urllib.request
 import zipfile
@@ -41,11 +42,13 @@ class ToPdf(ToolCase):
                 pass
 
             def do_GET(self):
-                kind, data = pages.get(self.path, ("text/html", b""))
+                kind, data, *more = pages.get(self.path, ("text/html", b""))
                 self.send_response(200)
-                self.send_header("Content-Type", kind)
+                for name, value in {"Content-Type": kind, **(more[0] if more else {})}.items():
+                    self.send_header(name, value)
                 self.end_headers()
-                self.wfile.write(data)
+                for part in [data] if isinstance(data, bytes) else data():
+                    self.wfile.write(part)
         server = Server(("127.0.0.1", 0), Pages)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
@@ -243,6 +246,34 @@ hello
         self.assertEqual(bill.name, "Fruit report.pdf")
         self.assertEqual(bill.read_bytes(), (self.dir / "report.pdf").read_bytes())
 
+    def test_web_page_that_is_drawn_late(self):   # as on a slow computer
+        url = self.serve({"/": ("text/html", b"""<p>Shop</p><div style="height:3000px"></div><p id=late>not there yet</p><script>
+            new IntersectionObserver(seen => { if (seen[0].isIntersecting) late.textContent = 'seen on scrolling' }).observe(late)
+            document.startViewTransition(() => new Promise(go => setTimeout(go, 1500)))</script>""")})
+        self.assertIn("seen on scrolling", "".join(p.get_text() for p in self.pdf("web-pdf", address=url)))
+
+    def test_web_page_that_forbids_scripts(self):   # nothing there says when it has been drawn
+        url = self.serve({"/": ("text/html", b"<p>Only words</p>", {"Content-Security-Policy": "sandbox"})})
+        began = time.monotonic()
+        self.assertIn("Only words", self.pdf("web-pdf", address=url)[0].get_text())
+        self.assertLess(time.monotonic() - began, 20)
+
+    def test_web_page_that_leads_to_a_slow_pdf(self):   # the PDF is wanted, not the page that says it is coming
+        bill = self.report(pages=1).read_bytes()
+
+        def slowly():
+            yield bill[:500]
+            time.sleep(2.5)
+            yield bill[500:]
+        url = self.serve({"/": ("text/html", b"Your bill is coming<script>onload = () => setTimeout(() => location = '/bill.pdf', 100)</script>"),
+                          "/bill.pdf": ("application/pdf", slowly)})
+        self.assertEqual(self.run_tool("web-pdf", address=url)[0].read_bytes(), bill)
+
+    def test_web_page_as_root(self):   # Chromium doesn't start then
+        with mock.patch.object(to_pdf.os, "geteuid", return_value=0), mock.patch.object(to_pdf.sys, "platform", "linux"):
+            with self.assertRaisesRegex(ToolError, "as root"):
+                self.run_tool("web-pdf", address="http://127.0.0.1:9/")
+
     def test_html_file_reads_no_other_files_and_calls_nobody(self):
         url = self.serve({})
         self.file("red.png", picture())
@@ -380,6 +411,18 @@ class Ai(ToolCase):
             ai.loaded_model(self.url)
         with self.assertRaisesRegex(ToolError, "Start LM Studio"):
             ai.loaded_model("http://127.0.0.1:9")
+
+    def test_says_where_the_model_runs(self):
+        for server, home in (("http://localhost:1234", True), ("http://127.0.0.1:1234", True), ("http://[::1]:1234", True),
+                             ("http://192.168.1.5:1234", False), ("https://localhost.example.com", False), ("http://[1", False), ("", False)):
+            self.assertEqual(ai.at_home(server), home, server)
+        with self.assertRaisesRegex(ToolError, "at http://far.invalid:9 doesn't answer"):
+            ai.loaded_model("http://far.invalid:9")
+        self.run_tool("translate", self.report(pages=1), language="Hindi", server=self.url)
+        self.assertIn("on this computer", self.job.notes[-1])
+        with mock.patch.object(ai, "at_home", return_value=False):
+            self.run_tool("translate", self.report(pages=1), language="Hindi", server=self.url)
+        self.assertIn(f"at {self.url}.", self.job.notes[-1])
 
     def test_translate_keeps_layout(self):
         doc = self.pdf("translate", self.report(pages=1), language="Hindi", server=self.url)
