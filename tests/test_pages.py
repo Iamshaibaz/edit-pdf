@@ -34,6 +34,9 @@ class PageLists(unittest.TestCase):
         for text in ("6", "0", "2-9", "abc"):
             with self.assertRaises(ToolError, msg=text):
                 page_list(text, 5)
+        for text in ("2", "1-2"):
+            with self.assertRaisesRegex(ToolError, "has 1 page\\."):
+                page_list(text, 1)
 
 
 class Organize(ToolCase):
@@ -472,7 +475,7 @@ class Security(ToolCase):
         doc.save(b)
         out = self.pdf("compare", a, b)
         self.assertEqual(len(out), 3)
-        self.assertIn("1 differences", self.job.notes[0])
+        self.assertIn("1 difference found", self.job.notes[0])
         tint = [d for d in out[1].get_drawings() if d["fill_opacity"] and d["fill_opacity"] < 0.5]
         self.assertEqual(len(tint), 2)
 

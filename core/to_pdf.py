@@ -246,6 +246,8 @@ def text_html(job, path):
 
 def web_pdf(job, address, landscape=False):
     """Print a web page the way a browser would."""
+    if sys.platform == "linux" and os.geteuid() == 0:   # Chromium refuses to run as root
+        raise ToolError("Web pages can't be converted as root. Start Blue Pencil as a normal user.")
     out = job.temp / f"web{len(list(job.temp.glob('web*')))}.pdf"
     try:
         code = subprocess.run([sys.executable, "-m", "core.webpage", address, str(out), "landscape" if landscape else ""],

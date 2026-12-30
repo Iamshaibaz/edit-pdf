@@ -11,7 +11,7 @@ from pathlib import Path
 import pymupdf
 
 from .flow import BULLET, Para, Picture, Table, mark_headings, plain_text, read_blocks, read_page, table_rows
-from .job import ToolError, page_list
+from .job import ToolError, only_pictures, page_list
 from .pages import ghostscript
 from .system import MAC
 from .upright import upright
@@ -23,7 +23,7 @@ def _need_text(job, path, doc):
                         "Run OCR PDF on it first, then convert the result.")
     empty = sum(not p.get_text().strip() and bool(p.get_images()) for p in doc)
     if empty:
-        job.note(f"{path.name}: {empty} pages are pictures without text. OCR PDF can read them.")
+        job.note(f"{path.name}: {only_pictures(empty)} without text. OCR PDF can read text in pictures.")
 
 
 def _read(job, path, doc, pictures=True):
