@@ -47,7 +47,8 @@ class ToPdf(ToolCase):
                 for name, value in {"Content-Type": kind, **(more[0] if more else {})}.items():
                     self.send_header(name, value)
                 self.end_headers()
-                self.wfile.write(data)
+                for part in [data] if isinstance(data, bytes) else data():
+                    self.wfile.write(part)
         server = Server(("127.0.0.1", 0), Pages)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
@@ -256,6 +257,17 @@ hello
         began = time.monotonic()
         self.assertIn("Only words", self.pdf("web-pdf", address=url)[0].get_text())
         self.assertLess(time.monotonic() - began, 20)
+
+    def test_web_page_that_leads_to_a_slow_pdf(self):   # the PDF is wanted, not the page that says it is coming
+        bill = self.report(pages=1).read_bytes()
+
+        def slowly():
+            yield bill[:500]
+            time.sleep(2.5)
+            yield bill[500:]
+        url = self.serve({"/": ("text/html", b"Your bill is coming<script>onload = () => setTimeout(() => location = '/bill.pdf', 100)</script>"),
+                          "/bill.pdf": ("application/pdf", slowly)})
+        self.assertEqual(self.run_tool("web-pdf", address=url)[0].read_bytes(), bill)
 
     def test_web_page_as_root(self):   # Chromium doesn't start then
         with mock.patch.object(to_pdf.os, "geteuid", return_value=0), mock.patch.object(to_pdf.sys, "platform", "linux"):
