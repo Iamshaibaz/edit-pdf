@@ -875,6 +875,23 @@ class Ui(ToolCase):
             self.assertEqual(a.server(), saved)
             self.assertIn("another computer", a.runs.text())
             self.assertIn(f"sent to the AI server at {saved}.", a.hint.text())
+        a._bubble("https://" + "a" * 90 + ".example.com", "hint")   # too long for a line, but the rest stays readable
+        QTest.qWait(50)
+        self.assertEqual(a.scroll.widget().width(), a.scroll.viewport().width())
+        asked = []
+
+        def slowly(pages, history, question, server, text, stop):
+            asked.append(server)
+            while not stop():
+                time.sleep(0.01)
+            asked.append("stopped")
+        with mock.patch("core.ai.answer", slowly), mock.patch.object(QInputDialog, "getText", return_value=("[1", True)):
+            a.input.setText("Who reads this?")
+            a.ask()
+            wait(lambda: asked)
+            a.set_server()   # the old server must not get any more of the text
+            wait(lambda: len(asked) == 2)
+        self.assertIsNone(a.stop_)
         with mock.patch.object(QInputDialog, "getText", return_value=("", True)):   # nothing typed: it stays as it was
             a.set_server()
         self.assertEqual(a.server(), "http://[1")

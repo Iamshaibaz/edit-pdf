@@ -53,7 +53,7 @@ class Assistant(QFrame):
         row.addWidget(self.send)
         col.addLayout(row)
         foot = QHBoxLayout()
-        self.runs = label("", "small")
+        self.runs = label("", "small", wrap=True)
         foot.addWidget(self.runs, 1)
         foot.addWidget(button("Server", self.set_server, "link"))
         col.addLayout(foot)
@@ -73,6 +73,7 @@ class Assistant(QFrame):
                                         "If it is on another computer, the text of your PDFs is sent there.", text=self.server())
         text = text.strip().rstrip("/").removesuffix("/v1")
         if ok and text:
+            self.halt()   # an answer that is still running would go on sending text to the old address
             QSettings().setValue("ai_server", text if "://" in text else f"http://{text}")
             self._say_where()
 
@@ -93,6 +94,7 @@ class Assistant(QFrame):
     def _bubble(self, text, who):
         w = label(text, "dim" if who == "hint" else who, wrap=True)
         w.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        w.setMinimumWidth(1)   # or a long address or word would push everything out of the panel
         if who == "ai":
             w.setTextFormat(Qt.MarkdownText)
         self.talk.addWidget(w)

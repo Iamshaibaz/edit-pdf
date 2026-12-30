@@ -62,7 +62,7 @@ def loaded_model(server=DEFAULT):
                 if not models:
                     raise NoModel("The AI server is running, but no model is loaded. Start one there, then try again.")
         return models[0]["id"]
-    except (OSError, ValueError, IndexError, KeyError):
+    except (OSError, http.client.HTTPException, ValueError, IndexError, KeyError):
         if not at_home(server):
             raise NoModel(f"The AI server at {server} doesn't answer or has no model loaded.") from None
         raise NoModel("The AI tools use a model on this computer, so your PDF stays private. "
