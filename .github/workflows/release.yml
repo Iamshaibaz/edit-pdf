@@ -44,7 +44,7 @@ jobs:
           curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install.sh | bash
           \`\`\`
 
-          Or get the disk image for your Mac below. The first time, macOS won't open an app from a browser: click **Done**, then go to System Settings › Privacy & Security, scroll down and click **Open Anyway**.
+          Or get the disk image for your Mac below, open it and drag Blue Pencil onto Applications. macOS blocks it the first time, because it isn't registered with Apple: click **Done**, then go to System Settings › Privacy & Security, scroll down and click **Open Anyway**.
 
           [What is in the app, its licences and its source code](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/THIRD-PARTY.md)"
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Blue Pencil ${GITHUB_REF_NAME#v}" \

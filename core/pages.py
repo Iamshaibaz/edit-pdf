@@ -183,7 +183,7 @@ def compress(job):
             continue
         job.write(job.out(path, " - compressed"), data)
         job.note(f"{path.name}: {nice_size(old)} \u2192 {nice_size(len(data))} "
-                 f"({100 - len(data) * 100 // old}% smaller)")
+                 f"({(old - len(data)) * 100 // old}% smaller)")
 
 
 def nice_size(n):

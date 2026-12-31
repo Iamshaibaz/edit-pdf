@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication
 
 from core.system import MAC, ROOT
 from ui import theme
+from ui.macmenu import version
 from ui.window import Window
 
 
@@ -39,6 +40,10 @@ class App(QApplication):
 
 
 def main():
+    if {"-h", "--help"} & set(sys.argv[1:]):
+        return print(f"Usage: edit-pdf [FILE]...\nOpens {Window.NAME}, with these files if there are any. --version shows which one it is.")
+    if "--version" in sys.argv[1:]:
+        return print(Window.NAME, version())
     QApplication.setOrganizationName("edit-pdf")
     QApplication.setApplicationName("edit-pdf")
     QApplication.setDesktopFileName("edit-pdf")

@@ -138,7 +138,7 @@ class Window(QMainWindow):
     def open_path(self, path, start=""):
         path = Path(os.path.abspath(path))
         if not os.path.isfile(path):
-            self.say(f"{path.name} is not there any more", "close")
+            self.say(f"{path.name} can't be found", "close")
             return self.show_recent()
         if ext(path) != "pdf":
             return self.convert_first(path)
