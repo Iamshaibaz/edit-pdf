@@ -15,7 +15,7 @@ ditto "$APP" "$WORK/Test.app"
 RUN="$(ls "$WORK/Test.app/Contents/MacOS/"*)" INSIDE="$WORK/Test.app/Contents/Resources"
 QT="$WORK/Test.app/Contents/lib/python3.13/site-packages/PySide6"
 # The window tests press buttons with a part of Qt that the app itself doesn't need.
-MACOSX_DEPLOYMENT_TARGET=14.0 uv pip install --quiet --python-version 3.13 --only-binary :all: --no-deps --target "$WORK/qt" \
+MACOSX_DEPLOYMENT_TARGET=14.4 uv pip install --quiet --python-version 3.13 --only-binary :all: --no-deps --target "$WORK/qt" \
     --python-platform "$(lipo -archs "$RUN" | sed s/arm64/aarch64/)-apple-darwin" "$(grep -i '^pyside6-essentials' packaging/packages.txt)"
 cp "$WORK/qt/PySide6/QtTest.abi3.so" "$QT/"
 cp -R "$WORK/qt/PySide6/Qt/lib/QtTest.framework" "$QT/Qt/lib/"

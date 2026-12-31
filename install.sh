@@ -76,15 +76,19 @@ copy_app() {  # copy_app DISK_IMAGE APP: out of the disk image, into the folder 
 libreoffice_there() { [ -d /Applications/LibreOffice.app ] || [ -d "$HOME/Applications/LibreOffice.app" ]; }
 
 get_libreoffice() {  # from its makers, checked against their checksum and signature
-  local from=https://download.documentfoundation.org/libreoffice/stable version file
+  local from=https://download.documentfoundation.org/libreoffice/stable version file right tries=0
   version="$(curl -fsSL --retry 3 "$from/" | grep -oE 'href="[0-9]+(\.[0-9]+)+/"' | tr -d 'href="/' \
     | sort -t . -k 1,1n -k 2,2n -k 3,3n | tail -n 1)" || return 1
   [ -n "$version" ] || return 1
   if [ "$ARCH" = arm64 ]; then file="mac/aarch64/LibreOffice_${version}_MacOS_aarch64.dmg"
   else file="mac/x86_64/LibreOffice_${version}_MacOS_x86-64.dmg"; fi
   say "LibreOffice $version, about 300 MB"
-  fetch "$from/$version/$file" "$TMP/office.dmg" show || return 1
-  [ "$(sum "$TMP/office.dmg")" = "$(curl -fsSL --retry 3 "$from/$version/$file.sha256" | cut -d ' ' -f 1)" ] || return 1
+  right="$(curl -fsSL --retry 3 "$from/$version/$file.sha256" | cut -d ' ' -f 1)" && [ -n "$right" ] || return 1
+  # Each time, another of their many servers may answer, and now and then one of them has a wrong file.
+  until fetch "$from/$version/$file" "$TMP/office.dmg" show && [ "$(sum "$TMP/office.dmg")" = "$right" ]; do
+    [ $((tries += 1)) -lt 3 ] || return 1
+    say "That download was wrong or incomplete. Trying again."
+  done
   copy_app "$TMP/office.dmg" LibreOffice || return 1
   # 7P5S3ZLCN7 is The Document Foundation, which makes LibreOffice
   if ! codesign --verify --strict -R='anchor apple generic and certificate leaf[subject.OU] = "7P5S3ZLCN7"' "$APPS/LibreOffice.app"; then
@@ -111,13 +115,13 @@ install_mac() {
     step "Removing $NAME"
     quit_first
     rm -rf "${APPS:?}/${NAME:?}.app" "${HOME:?}/Library/Caches/edit-pdf"
-    say "$NAME is removed. Your saved signatures are still in ~/Library/Application Support/edit-pdf,"
-    say "and LibreOffice is still in Applications."
+    say "$NAME is removed. Your saved signatures are still in ~/Library/Application Support/edit-pdf."
+    ! libreoffice_there || say "LibreOffice is still in Applications."
     return
   fi
 
-  [ "$(sw_vers -productVersion | cut -d . -f 1)" -ge 14 ] \
-    || die "$NAME needs macOS 14 (Sonoma) or newer. This Mac has macOS $(sw_vers -productVersion)."
+  case "$(sw_vers -productVersion)" in 1[0-3].*|14.[0-3]|14.[0-3].*)
+    die "$NAME needs macOS 14.4 (Sonoma) or newer. This Mac has macOS $(sw_vers -productVersion)." ;; esac
   mkdir -p "$APPS"
   [ -w "$APPS" ] || die "your account can't write to $APPS."
   quit_first
@@ -148,11 +152,13 @@ Get LibreOffice from https://www.libreoffice.org, or run this command again late
 }
 
 # ------------------------------------------------------------------ Linux
-as_root() {
-  if [ "$(id -u)" -eq 0 ]; then "$@"
-  elif command -v sudo >/dev/null 2>&1; then sudo "$@"
-  else die "installing packages needs administrator rights, and sudo isn't available.
-To leave them out, put 'bash -s -- --no-deps' in place of 'bash'."; fi
+as_root() {  # if it can't, it prints the command for somebody who may run it
+  if [ "$(id -u)" -eq 0 ]; then "$@" && return
+  elif command -v sudo >/dev/null 2>&1; then sudo "$@" && return; fi
+  printf "This didn't work:"
+  printf ' %q' "$@"
+  echo
+  return 1
 }
 
 # What Qt asks the system for. Fedora and openSUSE can install by these names, whatever their packages are called.
@@ -246,8 +252,8 @@ install_linux() {
   if [ "$DEPS" = true ]; then
     step "Installing LibreOffice, Ghostscript and the libraries for the window"
     [ "$(id -u)" -eq 0 ] || say "Your package manager may ask for your password."
-    packages || die "the packages couldn't be installed (see the message above).
-Install them yourself, then run this again with 'bash -s -- --no-deps' in place of 'bash'."
+    packages || die "the packages couldn't be installed (see above). If your account may not do that, ask an administrator to run
+these commands, then run this again with 'bash -s -- --no-deps' in place of 'bash'."
   fi
 
   step "Downloading $NAME"
