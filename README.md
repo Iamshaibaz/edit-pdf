@@ -1,6 +1,6 @@
 <p align="center"><img src="icon/edit-pdf.png" width="128" alt=""></p>
 <h1 align="center">Blue Pencil</h1>
-<p align="center">A PDF editor and toolbox for macOS and Linux.<br>Change the words in a PDF, sign it, or merge, split, shrink and convert files. Nothing is ever uploaded.</p>
+<p align="center">A PDF editor and toolbox for macOS and Linux.<br>Change the words in a PDF, sign it, or merge, split, shrink and convert files. No account, no cloud.</p>
 
 <p align="center">
   <picture>
@@ -17,14 +17,14 @@ Paste this into a terminal. The same command also updates it.
 curl -fsSL https://raw.githubusercontent.com/Iamshaibaz/edit-pdf/main/install.sh | bash
 ```
 
-- **macOS** 14 (Sonoma) or newer, on Apple silicon or Intel. No password needed.
+- **macOS** 14.4 (Sonoma) or newer, on Apple silicon or Intel. No password needed.
 - **Linux**: Debian 13, Ubuntu 24.04 and newer, Fedora, openSUSE, Arch and their relatives, on 64-bit Intel, AMD or ARM. If `curl` is missing, put `wget -qO-` in place of `curl -fsSL`.
 
 The command brings everything along, so there is nothing else to install: Python, text recognition in 21 languages and, if it's missing, LibreOffice, which reads Word, Excel and PowerPoint files.
 
 - Leave out LibreOffice, and on Linux the other packages from your distribution: put `bash -s -- --no-deps` in place of `bash`.
 - Remove Blue Pencil: put `bash -s -- --uninstall` in place of `bash`. Your settings and saved signatures stay.
-- Without a terminal, on a Mac: get the disk image for [Apple silicon](https://github.com/Iamshaibaz/edit-pdf/releases/latest/download/Blue-Pencil-Apple-silicon.dmg) or [Intel](https://github.com/Iamshaibaz/edit-pdf/releases/latest/download/Blue-Pencil-Intel.dmg). The first time, macOS won't open an app from a browser: click **Done**, then go to System Settings › Privacy & Security, scroll down and click **Open Anyway**. For Office files, also get [LibreOffice](https://www.libreoffice.org).
+- Without a terminal, on a Mac: get the disk image for [Apple silicon](https://github.com/Iamshaibaz/edit-pdf/releases/latest/download/Blue-Pencil-Apple-silicon.dmg) or [Intel](https://github.com/Iamshaibaz/edit-pdf/releases/latest/download/Blue-Pencil-Intel.dmg), open it and drag Blue Pencil onto Applications. macOS blocks it the first time, because it isn't registered with Apple: click **Done**, then go to System Settings › Privacy & Security, scroll down and click **Open Anyway**. For Office files, also get [LibreOffice](https://www.libreoffice.org).
 
 ## What it does
 
@@ -35,7 +35,7 @@ The command brings everything along, so there is nothing else to install: Python
   </tr>
   <tr>
     <td valign="top"><img src="docs/images/home.png" alt="The home screen with all tools"><br><b>52 tools in one place.</b> Search for what you want to do, or drop a file on the window.</td>
-    <td valign="top"><img src="docs/images/merge.png" alt="Three PDFs, ready to be merged"><br><b>Join almost anything.</b> Merge takes PDFs, pictures, Office files, web pages and e-books, in the order you like.</td>
+    <td valign="top"><img src="docs/images/merge.png" alt="Three PDFs, ready to be merged"><br><b>Join almost anything.</b> Merge takes PDFs, pictures, Office files, saved web pages and e-books, in the order you like.</td>
   </tr>
 </table>
 
@@ -47,7 +47,7 @@ The command brings everything along, so there is nothing else to install: Python
 | **Edit text** | X | click a line and change its words, right on the page |
 | **Add text**, Picture, Sign | T, I, S | place new text, a picture or your signature anywhere |
 | **Highlight**, Draw, Shapes, Note | L, D, B, N | mark words, underline or strike them out, and add drawings, boxes, circles, arrows and notes |
-| **Cover**, Redact | W, E | paint an area white (Cover), or also delete what is below it from the file (Redact) |
+| **Cover**, Redact | W, E | paint an area white (Cover), or black it out and delete what is below it from the file (Redact) |
 | **Crop**, Form | C, F | crop one page or all, add text fields and tick boxes |
 
 Find, undo, save and zoom have the usual keys, with ⌘ on a Mac and Ctrl on Linux. The app follows the light or dark mode of your computer.
@@ -99,7 +99,7 @@ python3 -m venv .venv
 
 `core/` does the PDF work and knows nothing about windows, `ui/` is the window. `core/registry.py` lists every tool with its options, and `core/worker.py` runs one in a process of its own. Built with [PyMuPDF](https://pymupdf.readthedocs.io), [Qt for Python](https://doc.qt.io/qtforpython-6/) and [Tesseract](https://github.com/tesseract-ocr/tesseract).
 
-To publish a version, change it in `VERSION` and push a tag such as `v1.0.1`. GitHub then runs all tests on Linux and on Macs with Intel and Apple silicon, builds the disk images and publishes them.
+To publish a version, change it in `VERSION` and push a tag such as `v1.0.2`. GitHub then runs all tests on Linux and on Macs with Intel and Apple silicon, builds the disk images and publishes them.
 
 ## Licence
 

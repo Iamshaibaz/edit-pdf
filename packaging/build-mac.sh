@@ -4,7 +4,7 @@
 # Needs uv (https://docs.astral.sh/uv) and Apple's command line tools (xcode-select --install).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-NAME="Blue Pencil" ID="io.github.iamshaibaz.edit-pdf" PYTHON="3.13.13" MACOS="14.0"
+NAME="Blue Pencil" ID="io.github.iamshaibaz.edit-pdf" PYTHON="3.13.13" MACOS="14.4"
 ARCH="${1:-$(uname -m)}" VERSION="$(cat VERSION)" OUT="$PWD/dist"
 [ "$ARCH" = arm64 ] && KIND=aarch64 || KIND="$ARCH"
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
@@ -54,6 +54,10 @@ rm -rf "$FILE.dmg" "${OUT:?}/$NAME.app"
 mkdir "$WORK/disk"
 ditto "$APP" "$WORK/disk/$NAME.app"
 ln -s /Applications "$WORK/disk/Applications"
-hdiutil create -quiet -volname "$NAME" -srcfolder "$WORK/disk" -fs HFS+ -format ULMO "$FILE.dmg"
+tries=0
+until hdiutil create -ov -volname "$NAME" -srcfolder "$WORK/disk" -fs HFS+ -format ULMO "$FILE.dmg"; do  # GitHub's Macs fail at this now and then
+  [ $((tries += 1)) -lt 3 ] || exit 1
+  sleep 10
+done
 ditto "$APP" "$OUT/$NAME.app"
 du -sh "$OUT/$NAME.app" "$FILE.dmg"

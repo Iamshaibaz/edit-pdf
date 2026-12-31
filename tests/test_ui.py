@@ -1,5 +1,8 @@
 """Drives the real window with a pretend mouse and keyboard."""
+import contextlib
+import io
 import os
+import sys
 import tempfile
 import time
 import unittest
@@ -19,8 +22,9 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QLabel, Q
 from core import edit
 from core.registry import TOOLS
 from core.system import MAC
-from editpdf import App
+from editpdf import App, main
 from ui import sign, theme
+from ui.macmenu import version
 from ui.widgets import Segmented
 from ui.window import Window
 
@@ -579,7 +583,8 @@ class Ui(ToolCase):
         self.open()
         before = self.path.stat()
         self.assertTrue(self.e.save())
-        self.assertEqual(self.path.stat(), before)
+        after = self.path.stat()   # reading it may have changed st_atime
+        self.assertEqual((after.st_ino, after.st_mtime_ns, after.st_size), (before.st_ino, before.st_mtime_ns, before.st_size))
         with mock.patch.object(type(self.e.file), "signed", True):
             self.e.delete_pages()
             QTest.qWait(1)
@@ -678,7 +683,7 @@ class Ui(ToolCase):
         path.parent.chmod(0)
         self.assertNotIn(str(path), Window().recent_there())
         self.w.open_path(path)
-        self.assertIn("not there", self.w.toast.text.text())
+        self.assertIn("can't be found", self.w.toast.text.text())
         path.parent.chmod(0o700)
         path.chmod(0)
         self.w.open_path(path)
@@ -818,13 +823,18 @@ class Ui(ToolCase):
         self.assertIn("good - rotated.pdf", said)
         self.assertIn("bad.pdf is damaged. Repair PDF may be able to rescue it.", said)
 
+    def test_questions_on_a_terminal(self):
+        for option, answer in (("--version", f"{Window.NAME} {version()}"), ("--help", "Usage: edit-pdf")):
+            with mock.patch.object(sys, "argv", ["edit-pdf", option]), contextlib.redirect_stdout(io.StringIO()) as said:
+                main()
+            self.assertIn(answer, said.getvalue())
+
     def test_search_tools(self):
         h = self.w.home
-        for word, first in (("shrink", None), ("smaller", "compress"), ("password", "protect"), ("jpg", "img-pdf"), ("combine", "merge")):
+        for word, first in (("shrink", "compress"), ("recognize", "ocr"), ("password", "protect"), ("jpg", "img-pdf"), ("combine", "merge")):
             h.search.setText(word)
             seen = [c.tool.id for _, _, cards in h.sections.values() for c in cards if not c.isHidden()]
-            if first:
-                self.assertIn(first, seen)
+            self.assertIn(first, seen)
 
     def test_theme_switch(self):
         self.open()

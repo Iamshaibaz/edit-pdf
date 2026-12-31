@@ -20,7 +20,7 @@ import pymupdf
 
 from .document import NeedPassword, open_pdf
 from .job import ToolError, is_pdf
-from .system import cache_folder, libreoffice, program, user_folder
+from .system import MAC, ROOT, cache_folder, libreoffice, program, user_folder
 
 IMAGES = {"jpg", "jpeg", "jfif", "png", "webp", "gif", "bmp", "tif", "tiff", "heic", "heif", "avif", "ico"}
 BOOKS = {"epub", "mobi", "fb2", "cbz", "xps", "oxps", "svg"}
@@ -46,13 +46,14 @@ def office(job, path, kind="pdf"):
     if not soffice:
         raise ToolError("Converting this kind of file needs LibreOffice, which isn't installed. "
                         "Get it from libreoffice.org, or run the install command again.")
+    fonts = {"FONTCONFIG_FILE": str(ROOT / "core/mac-fonts.conf"), "XDG_CACHE_HOME": str(cache_folder())} if MAC else {}
     try:
         # One at a time: two LibreOffices can't share a profile.
         with open(profile.with_name("libreoffice.lock"), "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             subprocess.run([soffice, f"-env:UserInstallation={profile.as_uri()}", "--headless", "--norestore",
                             "--convert-to", kind, "--outdir", str(out), str(Path(path).resolve())],
-                           capture_output=True, timeout=300)
+                           env={**os.environ, **fonts}, capture_output=True, timeout=300)
     except subprocess.TimeoutExpired:
         if os.getpgrp() == os.getpid():   # on Linux only its starter has ended; the tool's group holds the program itself
             before = signal.signal(signal.SIGTERM, signal.SIG_IGN)

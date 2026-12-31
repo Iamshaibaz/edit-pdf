@@ -70,10 +70,10 @@ TOOLS = (
 
     Tool("compress", "Compress PDF", "Make files smaller for e-mail and uploads", OPTIMIZE, "compress", pages.compress,
          (Opt("level", "choice", "Level", "recommended", (("light", "Light, best quality"), ("recommended", "Recommended"),
-                                                           ("strong", "Strong, smallest"))),), button="Compress", also="reduce size"),
+                                                           ("strong", "Strong, smallest"))),), button="Compress", also="reduce size shrink"),
     Tool("ocr", "OCR PDF", "Make scanned pages searchable and copyable", OPTIMIZE, "ocr", pages.ocr,
          (Opt("language", "ocr", "Language of the text", "eng"),
-          Opt("force", "switch", "Also read pages that already have text", False)), button="Read text", also="recognise scan text"),
+          Opt("force", "switch", "Also read pages that already have text", False)), button="Read text", also="recognize recognise scan text"),
     Tool("repair", "Repair PDF", "Rescue what can be read from a damaged file", OPTIMIZE, "repair", pages.repair, button="Repair", also="fix recover"),
     Tool("grayscale", "Grayscale PDF", "Turn all colours into shades of grey", OPTIMIZE, "contrast", pages.grayscale,
          button="Make grey", also="black white grey gray"),
