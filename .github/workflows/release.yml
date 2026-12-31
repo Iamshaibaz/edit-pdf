@@ -1,5 +1,5 @@
 # Publishes a release for a version tag, once everything in check.yml has passed:
-#   git tag v1.0.1 && git push origin v1.0.1      (after changing VERSION to 1.0.1)
+#   git tag v1.0.2 && git push origin v1.0.2      (after changing VERSION to 1.0.2)
 name: Release
 
 on:
