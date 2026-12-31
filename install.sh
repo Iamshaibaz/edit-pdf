@@ -182,7 +182,9 @@ packages() {  # LibreOffice, Ghostscript, scanning and fonts, then what Qt needs
       done
       # It waits for up to five minutes if the computer is just installing its own updates.
       as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends -o DPkg::Lock::Timeout=300 \
-        ca-certificates $office ghostscript sane-utils fontconfig fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea \
+        ca-certificates $office ghostscript sane-utils \
+        fontconfig fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea fonts-noto-core \
+        fonts-droid-fallback fonts-nanum \
         libegl1 libgl1 libgbm1 libdbus-1-3 libfontconfig1 libgssapi-krb5-2 libice6 liblcms2-2 libnss3 libopus0 libsm6 libsnappy1v5 \
         libwayland-client0 libwayland-cursor0 libwayland-egl1 libwebp7 libwebpdemux2 libwebpmux3 libx11-xcb1 libxcb-cursor0 \
         libxcb-dri3-0 libxcb-glx0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 \
@@ -191,17 +193,18 @@ packages() {  # LibreOffice, Ghostscript, scanning and fonts, then what Qt needs
     *" fedora "*|*" rhel "*|*" centos "*)
       as_root dnf install -y -q --setopt=strict=0 --setopt=install_weak_deps=False $office ghostscript sane-backends \
         sane-backends-drivers-scanners fontconfig liberation-fonts google-carlito-fonts \
-        google-crosextra-caladea-fonts "${needs[@]}" ;;
+        google-crosextra-caladea-fonts default-fonts-other-sans "${needs[@]}" ;;
     *" arch "*|*" archlinux "*)
       office=libreoffice-fresh; ! command -v soffice >/dev/null 2>&1 || office=""  # Arch has two, and only one can be there
-      as_root pacman -S --needed --noconfirm $office ghostscript sane fontconfig ttf-liberation ttf-carlito ttf-caladea \
+      as_root pacman -S --needed --noconfirm $office ghostscript sane fontconfig ttf-liberation ttf-carlito ttf-caladea noto-fonts \
         alsa-lib dbus glib2 krb5 lcms2 libglvnd libice libsm libwebp libxcomposite libxdamage libxfixes libxkbcommon-x11 libxkbfile \
         libxrandr libxtst mesa minizip nss opus snappy wayland xcb-util xcb-util-cursor xcb-util-image xcb-util-keysyms \
         xcb-util-renderutil xcb-util-wm \
         || die "pacman couldn't install the packages. If it says a package wasn't found, run 'sudo pacman -Syu' first." ;;
     *" suse "*|*" opensuse "*|*" opensuse-tumbleweed "*)
       as_root zypper --non-interactive --quiet --ignore-unknown install --no-recommends $office ghostscript sane-backends fontconfig \
-        liberation-fonts google-carlito-fonts google-caladea-fonts "${needs[@]}" ;;
+        liberation-fonts google-carlito-fonts google-caladea-fonts \
+        google-noto-sans-{devanagari,telugu,tamil,bengali,kannada,malayalam,gujarati,gurmukhi,arabic,hebrew}-fonts "${needs[@]}" ;;
     *)
       say "I don't know how to install packages on this system. For all the tools, install these yourself: LibreOffice,"
       say "Ghostscript, scanimage (SANE), fontconfig, the Liberation fonts, and the libraries that Qt 6 with WebEngine needs." ;;

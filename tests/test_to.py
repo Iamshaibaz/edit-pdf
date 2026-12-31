@@ -19,6 +19,7 @@ from PIL import Image
 
 from core import ai, to_pdf
 from core.job import ToolError
+from core.system import MAC
 
 from .helpers import ToolCase, picture
 
@@ -175,6 +176,31 @@ hello
             self.assertIn(want, self.pdf(tool, self.dir / name)[0].get_text())
         with self.assertRaises(ToolError):
             self.run_tool("ppt-pdf", self.file("bad.pptx", b"PK\x03\x04 rubbish"))
+
+    def test_office_draws_the_letters_of_many_languages(self):
+        """Where LibreOffice finds no font it draws boxes or nothing, and the text of the PDF is right all the same."""
+        import docx
+        import openpyxl
+
+        def fonts_for(language):
+            return MAC or subprocess.run(["fc-list", f":lang={language}"], capture_output=True).stdout
+
+        if not fonts_for("te"):
+            self.skipTest("no font with these letters")
+        lines = ["Rent ₹500 → ✓", "किराया", "అద్దె", "வாடகை", "ಬಾಡಿಗೆ", "വാടക", "ভাড়া", "ભાડું", "ਕਿਰਾਇਆ",
+                 "إيجار", "שכירות", *(["租金", "家賃", "임대료"] if fonts_for("ko") else [])]
+        d, b = docx.Document(), openpyxl.Workbook()
+        d.add_paragraph().add_run("Georgia").font.name = "Georgia"
+        for line in lines:
+            d.add_paragraph(line)
+            b.active.append([line])
+        d.save(self.dir / "a.docx")
+        b.save(self.dir / "b.xlsx")
+        for tool, name in (("excel-pdf", "b.xlsx"), ("word-pdf", "a.docx")):
+            page = self.pdf(tool, self.dir / name)[0]
+            missing = {chr(letter[0]) for span in page.get_texttrace() for letter in span["chars"] if letter[1] == 0}
+            self.assertEqual(missing, set(), name)
+        self.assertTrue(not MAC or any("Georgia" in font[3] for font in page.get_fonts()), page.get_fonts())
 
     def test_zip(self):
         path = self.dir / "bundle.zip"
